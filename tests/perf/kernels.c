@@ -1,5 +1,5 @@
 /* Checks SIMD kernels against C references with random data (like "checkasm"
-   in ffmpeg does), and measures them. Without NEON C is compared to itself. */
+   in ffmpeg does), and measures them. Without SIMD C is compared to itself. */
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -97,7 +97,7 @@ int main(void) {
     }
     double t4 = T();
     printf(
-        "UpdateCosts C %.1f ns NEON %.1f ns; NonZeroMask C %.1f ns NEON %.1f "
+        "UpdateCosts C %.1f ns SIMD %.1f ns; NonZeroMask C %.1f ns SIMD %.1f "
         "ns\n",
         (t1 - t0) / N * 1e9, (t2 - t1) / N * 1e9, (t3 - t2) / N * 1e9,
         (t4 - t3) / N * 1e9);

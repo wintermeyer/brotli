@@ -167,7 +167,7 @@ int main(int c, char** v) {
     for (int q = 0; q < 12; q++)
       for (int k = 0; k < 7; k++)
         for (int t = 0; t < 140 / div; t++) {
-          size_t n = t < 40 ? t * 3 : t < 120 ? R() % 3000 : R() % 200000;
+          size_t n = t < 40 ? (uint32_t)t * 3 : t < 120 ? R() % 3000 : R() % 200000;
           if (q > 9 && n > 30000) n %= 30000;
           uint8_t* b = syn(k, n);
           int w = 10 + R() % 15;

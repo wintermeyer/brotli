@@ -3,7 +3,7 @@ set -eu
 export LC_ALL=C
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-OUT=$HERE/bin
+OUT=$HERE/bin/$(uname -s)-$(uname -m)
 CC=${CC:-cc}
 # Baseline: the last upstream commit without optimizations.
 BASE=${BASE:-eb91887887564007363be8e098a1809bae3967b0}

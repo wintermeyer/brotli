@@ -1,6 +1,6 @@
 # Benchmark and checks for the speed-ups
 
-Both scripts compare the working tree with upstream commit `eb91887`
+`compare.sh` and `verify.sh` compare the working tree with upstream commit `eb91887`
 (set `BASE` to use another one). They need `git`, a C compiler and `bash`;
 everything generated goes to `tests/perf/bin`, which git ignores.
 
@@ -14,4 +14,7 @@ everything generated goes to `tests/perf/bin`, which git ignores.
   (baseline, new, portable, 32-bit code path, ASan + UBSan), including corrupted
   streams, and checks the SIMD kernels against their C references.
 
-So far measured on Apple M4 only.
+* `x86.sh compare.sh` or `x86.sh verify.sh` does the same as x86-64 Linux on a
+  Mac with Apple silicon. Speed under Rosetta is only an indication.
+* `update_readme.py` writes the results of the last full `compare.sh` and
+  `x86.sh compare.sh` to the table on top of the main `README.md`.

@@ -3,6 +3,7 @@
 #   M="e d"  modes          QE / QD  qualities for encoder / decoder
 #   T=.1     seconds per measurement (at least one pass)
 . "$(dirname "$0")/common.sh"
+set -o pipefail
 fetch_base
 build base "$OUT/src-base" -O3 -DNDEBUG
 build new "$ROOT" -O3 -DNDEBUG
@@ -38,4 +39,4 @@ done | tee "$OUT/compare.raw" | awk '
           exp(a[k] / c[k]), exp(b[k] / c[k]), (exp((b[k] - a[k]) / c[k]) - 1) * 100,
           (lo[k] - 1) * 100, (hi[k] - 1) * 100 }
     printf "geometric mean, MB/s; differing outputs: %d\n", diff
-    exit diff > 0 }'
+    exit diff > 0 }' | tee "$OUT/compare.txt"
