@@ -19,6 +19,8 @@
 
 #if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
 #include <arm_neon.h>
+#elif defined(BROTLI_TARGET_SSE2)
+#include <emmintrin.h>
 #endif
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -174,6 +176,49 @@ static BROTLI_INLINE uint8_t UpdateCosts(size_t num_histograms,
     vst1q_f64(cost + k + 2, vminq_f64(c1, cap));
     vst1q_f64(cost + k + 4, vminq_f64(c2, cap));
     vst1q_f64(cost + k + 6, vminq_f64(c3, cap));
+  }
+  return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
+}
+#elif defined(BROTLI_TARGET_SSE2) && defined(BROTLI_TZCNT64)
+/* Bit-exact: every item goes through the same two additions. */
+static BROTLI_INLINE uint8_t UpdateCosts(size_t num_histograms,
+    const double* BROTLI_RESTRICT insert_cost, double block_switch_cost,
+    double* BROTLI_RESTRICT cost, uint8_t* BROTLI_RESTRICT signal) {
+  const __m128d cap = _mm_set1_pd(block_switch_cost);
+  const __m128d zero = _mm_setzero_pd();
+  __m128d m[4];
+  __m128d min_cost;
+  size_t best = 0;
+  uint32_t zeros = 0;
+  size_t k;
+  size_t i;
+  for (i = 0; i < 4; ++i) m[i] = _mm_set1_pd(1e99);
+  for (k = 0; k < num_histograms; k += 8) {
+    for (i = 0; i < 4; ++i) {
+      const __m128d c = _mm_add_pd(_mm_loadu_pd(cost + k + 2 * i),
+                                   _mm_loadu_pd(insert_cost + k + 2 * i));
+      _mm_storeu_pd(cost + k + 2 * i, c);
+      m[i] = _mm_min_pd(m[i], c);
+    }
+  }
+  min_cost = _mm_min_pd(_mm_min_pd(m[0], m[1]), _mm_min_pd(m[2], m[3]));
+  min_cost = _mm_min_pd(min_cost, _mm_unpackhi_pd(min_cost, min_cost));
+  min_cost = _mm_unpacklo_pd(min_cost, min_cost);
+  for (k = 0; k < num_histograms; k += 8) {
+    uint32_t s = 0;
+    uint32_t z = 0;
+    for (i = 0; i < 4; ++i) {
+      const __m128d c =
+          _mm_sub_pd(_mm_loadu_pd(cost + k + 2 * i), min_cost);
+      s |= (uint32_t)_mm_movemask_pd(_mm_cmpge_pd(c, cap)) << (2 * i);
+      z |= (uint32_t)_mm_movemask_pd(_mm_cmpeq_pd(c, zero)) << (2 * i);
+      _mm_storeu_pd(cost + k + 2 * i, _mm_min_pd(c, cap));
+    }
+    signal[k >> 3] = (uint8_t)s;
+    if (zeros == 0) {
+      zeros = z;
+      best = k;
+    }
   }
   return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
 }

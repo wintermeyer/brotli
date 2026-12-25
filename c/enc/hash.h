@@ -27,6 +27,8 @@
 
 #if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
 #include <arm_neon.h>
+#elif defined(BROTLI_TARGET_SSE2)
+#include <emmintrin.h>
 #endif
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -270,6 +272,25 @@ static BROTLI_INLINE uint64_t ShortMatchMask(
   m0 = vpaddq_u8(m0, m0);
   return vgetq_lane_u64(vreinterpretq_u64_u8(m0), 0) & ~(uint64_t)1;
 #undef BROTLI_MATCH_16
+}
+#elif defined(BROTLI_TARGET_SSE2)
+#define BROTLI_SHORT_MATCH_MASK 1
+/* See above. */
+static BROTLI_INLINE uint64_t ShortMatchMask(
+    const uint8_t* s, size_t max_backward) {
+  const __m128i b0 = _mm_set1_epi8((char)s[0]);
+  const __m128i b1 = _mm_set1_epi8((char)s[1]);
+  uint64_t result = 0;
+  size_t i;
+  for (i = 64 - max_backward; i < 64; i += 16) {
+    const uint8_t* p = s + i - 64;
+    const __m128i eq = _mm_and_si128(
+        _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i*)(const void*)p), b0),
+        _mm_cmpeq_epi8(
+            _mm_loadu_si128((const __m128i*)(const void*)(p + 1)), b1));
+    result |= (uint64_t)(uint32_t)_mm_movemask_epi8(eq) << i;
+  }
+  return result & ~((uint64_t)1 << (64 - max_backward));
 }
 #else
 #define BROTLI_SHORT_MATCH_MASK 0

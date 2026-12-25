@@ -24,6 +24,8 @@
 
 #if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
 #include <arm_neon.h>
+#elif defined(BROTLI_TARGET_SSE2)
+#include <emmintrin.h>
 #endif
 
 #if defined(__cplusplus) || defined(c_plusplus)
@@ -292,6 +294,17 @@ static BROTLI_INLINE float ZopfliCostModelGetMinCostCmd(
    the available data, etc. */
 #if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
     BROTLI_LITTLE_ENDIAN && defined(BROTLI_TZCNT64)
+#define BROTLI_HQ_NEON 1
+#else
+#define BROTLI_HQ_NEON 0
+#endif
+#if !BROTLI_HQ_NEON && defined(BROTLI_TARGET_SSE2) && defined(BROTLI_TZCNT64)
+#define BROTLI_HQ_SSE2 1
+#else
+#define BROTLI_HQ_SSE2 0
+#endif
+
+#if BROTLI_HQ_NEON || BROTLI_HQ_SSE2
 #define BROTLI_SHORT_CODE_FILTER 1
 static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
     const uint8_t* ringbuffer, const size_t ringbuffer_mask,
@@ -301,8 +314,14 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
      to the last distance, and byte for the third last distance; the other half
      is the same for the second last / fourth last distances.
      Shuffle is composed of kDistanceCacheIndex and kDistanceCacheOffset. */
+#if BROTLI_HQ_NEON
   static const uint8_t kShuffle[16] = {
       3, 11, 7, 15, 4, 2, 5, 1, 6, 0, 12, 10, 13, 9, 14, 8};
+#else
+  /* Inverse; there is no arbitrary shuffle in SSE2. */
+  static const uint8_t kCode[16] = {
+      9, 7, 5, 0, 4, 6, 8, 2, 15, 13, 11, 1, 10, 12, 14, 3};
+#endif
   const size_t d0 = (size_t)distance_cache[0];
   const size_t d1 = (size_t)distance_cache[1];
   const size_t d2 = (size_t)distance_cache[2];
@@ -323,6 +342,7 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
   }
   {
     const uint8_t* tail = ringbuffer + best_len;
+#if BROTLI_HQ_NEON
     uint8x16_t bytes = vcombine_u8(
         vld1_u8(tail + p0 - 3), vld1_u8(tail + p1 - 3));
     bytes = vld1q_lane_u8(tail + p2, bytes, 7);
@@ -332,6 +352,21 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
     bytes = vqtbl1q_u8(bytes, vld1q_u8(kShuffle));
     *mask = vget_lane_u64(vreinterpret_u64_u8(
         vshrn_n_u16(vreinterpretq_u16_u8(bytes), 4)), 0);
+#else
+    const uint8_t current = tail[cur_ix & ringbuffer_mask];
+    const __m128i bytes = _mm_unpacklo_epi64(
+        _mm_loadl_epi64((const __m128i*)(const void*)(tail + p0 - 3)),
+        _mm_loadl_epi64((const __m128i*)(const void*)(tail + p1 - 3)));
+    uint32_t bits = (uint32_t)_mm_movemask_epi8(
+        _mm_cmpeq_epi8(bytes, _mm_set1_epi8((char)current))) & 0x7F7Fu;
+    uint64_t result = 0;
+    bits |= (uint32_t)(tail[p2] == current) << 7;
+    bits |= (uint32_t)(tail[p3] == current) << 15;
+    for (; bits != 0; bits &= bits - 1) {
+      result |= (uint64_t)0xF << (4 * kCode[BROTLI_TZCNT64(bits)]);
+    }
+    *mask = result;
+#endif
   }
   return BROTLI_TRUE;
 }
@@ -361,7 +396,7 @@ static BROTLI_INLINE size_t UpdateNodeRange(ZopfliNode* nodes, size_t pos,
     size_t short_code, float dist_cost, const float* BROTLI_RESTRICT extra,
     const float* BROTLI_RESTRICT cost_cmd) {
   size_t result = 0;
-#if BROTLI_SHORT_CODE_FILTER  /* i.e. NEON, little-endian, TZCNT */
+#if BROTLI_HQ_NEON
   const float32x4_t base = vdupq_n_f32(dist_cost);
   for (; len + 3 <= max_len; len += 4) {
     const float* n = (const float*)(const void*)&nodes[pos + len];
@@ -380,6 +415,24 @@ static BROTLI_INLINE size_t UpdateNodeRange(ZopfliNode* nodes, size_t pos,
                        (dist_cost + extra[l]) + cost_cmd[l]);
       result = l;
       bits &= ~((uint64_t)0xFFFF << (16 * k));
+    }
+  }
+#elif BROTLI_HQ_SSE2
+  const __m128 base = _mm_set1_ps(dist_cost);
+  for (; len + 3 <= max_len; len += 4) {
+    const float* n = (const float*)(const void*)&nodes[pos + len];
+    const __m128 cost = _mm_add_ps(
+        _mm_add_ps(base, _mm_loadu_ps(extra + len)),
+        _mm_loadu_ps(cost_cmd + len));
+    const __m128 old = _mm_movehl_ps(
+        _mm_unpackhi_ps(_mm_loadu_ps(n + 8), _mm_loadu_ps(n + 12)),
+        _mm_unpackhi_ps(_mm_loadu_ps(n), _mm_loadu_ps(n + 4)));
+    uint32_t bits = (uint32_t)_mm_movemask_ps(_mm_cmplt_ps(cost, old));
+    for (; bits != 0; bits &= bits - 1) {
+      const size_t l = len + (size_t)BROTLI_TZCNT64(bits);
+      UpdateZopfliNode(nodes, pos, start_pos, l, l, dist, short_code,
+                       (dist_cost + extra[l]) + cost_cmd[l]);
+      result = l;
     }
   }
 #endif

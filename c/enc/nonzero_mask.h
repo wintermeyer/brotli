@@ -19,6 +19,10 @@
 #define BROTLI_NONZERO_MASK_NEON 0
 #endif
 
+#if defined(BROTLI_TARGET_SSE2)
+#include <emmintrin.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -59,6 +63,27 @@ static BROTLI_INLINE uint64_t NonZeroMask(const uint32_t* data, size_t size) {
                   NonZeroMask16Neon(data + 48, bit)));
     m = vpaddq_u8(m, m);
     return vgetq_lane_u64(vreinterpretq_u64_u8(m), 0);
+  }
+  return NonZeroMaskC(data, size);
+}
+#elif defined(BROTLI_TARGET_SSE2)
+static BROTLI_INLINE uint64_t NonZeroMask(const uint32_t* data, size_t size) {
+  if (size == 64) {
+    const __m128i zero = _mm_setzero_si128();
+    uint64_t is_zero = 0;
+    size_t i;
+    for (i = 0; i < 64; i += 16) {
+      const __m128i* p = (const __m128i*)(const void*)&data[i];
+      const __m128i x0 = _mm_packs_epi32(
+          _mm_cmpeq_epi32(_mm_loadu_si128(p), zero),
+          _mm_cmpeq_epi32(_mm_loadu_si128(p + 1), zero));
+      const __m128i x1 = _mm_packs_epi32(
+          _mm_cmpeq_epi32(_mm_loadu_si128(p + 2), zero),
+          _mm_cmpeq_epi32(_mm_loadu_si128(p + 3), zero));
+      is_zero |=
+          (uint64_t)(uint32_t)_mm_movemask_epi8(_mm_packs_epi16(x0, x1)) << i;
+    }
+    return ~is_zero;
   }
   return NonZeroMaskC(data, size);
 }

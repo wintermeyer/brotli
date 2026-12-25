@@ -192,6 +192,11 @@ OR:
 #define BROTLI_TARGET_X64
 #endif
 
+/* SSE2 belongs to the baseline of x86-64; GCC-like compilers only. */
+#if defined(BROTLI_TARGET_X64) && defined(__SSE2__)
+#define BROTLI_TARGET_SSE2
+#endif
+
 #if defined(__PPC64__)
 #define BROTLI_TARGET_POWERPC64
 #endif
