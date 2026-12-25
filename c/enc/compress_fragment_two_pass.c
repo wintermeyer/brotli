@@ -504,17 +504,15 @@ static void StoreCommands(BrotliTwoPassArena* s,
     const uint32_t code = cmd & 0xFF;
     const uint32_t extra = cmd >> 8;
     BROTLI_DCHECK(code < 128);
-    BrotliWriteBits(s->cmd_depth[code], s->cmd_bits[code], storage_ix, storage);
-    BrotliWriteBits(kNumExtraBits[code], extra, storage_ix, storage);
+    /* At most 15 + 24 bits. */
+    BrotliWriteBits((size_t)s->cmd_depth[code] + kNumExtraBits[code],
+        s->cmd_bits[code] | ((uint64_t)extra << s->cmd_depth[code]),
+        storage_ix, storage);
     if (code < 24) {
       const uint32_t insert = kInsertOffset[code] + extra;
-      uint32_t j;
-      for (j = 0; j < insert; ++j) {
-        const uint8_t lit = *literals;
-        BrotliWriteBits(s->lit_depth[lit], s->lit_bits[lit], storage_ix,
-                        storage);
-        ++literals;
-      }
+      BrotliWriteSymbols(literals, insert, s->lit_depth, s->lit_bits,
+                         storage_ix, storage);
+      literals += insert;
     }
   }
 }

@@ -1065,10 +1065,24 @@ void BrotliStoreMetaBlock(MemoryManager* m,
     StoreSymbol(command_enc, cmd_code, storage_ix, storage);
     StoreCommandExtra(&cmd, storage_ix, storage);
     if (mb->literal_context_map_size == 0) {
-      size_t j;
-      for (j = cmd.insert_len_; j != 0; --j) {
-        StoreSymbol(literal_enc, input[pos & mask], storage_ix, storage);
-        ++pos;
+      size_t todo = cmd.insert_len_;
+      while (todo != 0) {
+        const size_t from = pos & mask;
+        size_t len = BROTLI_MIN(size_t, todo, mask + 1 - from);
+        if (literal_enc->block_len_ == 0) {
+          /* Takes care of block switch. */
+          StoreSymbol(literal_enc, input[from], storage_ix, storage);
+          len = 1;
+        } else {
+          len = BROTLI_MIN(size_t, len, literal_enc->block_len_);
+          BrotliWriteSymbols(&input[from], len,
+              &literal_enc->depths_[literal_enc->entropy_ix_],
+              &literal_enc->bits_[literal_enc->entropy_ix_],
+              storage_ix, storage);
+          literal_enc->block_len_ -= len;
+        }
+        pos += len;
+        todo -= len;
       }
     } else {
       size_t j;
@@ -1156,24 +1170,27 @@ static void StoreDataWithHuffmanCodes(const uint8_t* input,
   for (i = 0; i < n_commands; ++i) {
     const Command cmd = commands[i];
     const size_t cmd_code = cmd.cmd_prefix_;
-    size_t j;
+    size_t todo = cmd.insert_len_;
     BrotliWriteBits(
         cmd_depth[cmd_code], cmd_bits[cmd_code], storage_ix, storage);
     StoreCommandExtra(&cmd, storage_ix, storage);
-    for (j = cmd.insert_len_; j != 0; --j) {
-      const uint8_t literal = input[pos & mask];
-      BrotliWriteBits(
-          lit_depth[literal], lit_bits[literal], storage_ix, storage);
-      ++pos;
+    while (todo != 0) {
+      const size_t from = pos & mask;
+      const size_t len = BROTLI_MIN(size_t, todo, mask + 1 - from);
+      BrotliWriteSymbols(
+          &input[from], len, lit_depth, lit_bits, storage_ix, storage);
+      pos += len;
+      todo -= len;
     }
     pos += CommandCopyLen(&cmd);
     if (CommandCopyLen(&cmd) && cmd.cmd_prefix_ >= 128) {
       const size_t dist_code = cmd.dist_prefix_ & 0x3FF;
       const uint32_t distnumextra = cmd.dist_prefix_ >> 10;
-      const uint32_t distextra = cmd.dist_extra_;
-      BrotliWriteBits(dist_depth[dist_code], dist_bits[dist_code],
-                      storage_ix, storage);
-      BrotliWriteBits(distnumextra, distextra, storage_ix, storage);
+      const uint64_t distextra = cmd.dist_extra_;
+      /* At most 15 + 32 bits. */
+      BrotliWriteBits(dist_depth[dist_code] + distnumextra,
+          dist_bits[dist_code] | (distextra << dist_depth[dist_code]),
+          storage_ix, storage);
     }
   }
 }

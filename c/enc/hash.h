@@ -16,6 +16,7 @@
 #include "compound_dictionary.h"
 #include "encoder_dict.h"
 #include "fast_log.h"
+#include "find_candidate.h"
 #include "find_match_length.h"
 #include "hash_base.h"
 #include "matching_tag_mask.h"
@@ -23,6 +24,10 @@
 #include "params.h"
 #include "quality.h"
 #include "static_dict.h"
+
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
+#include <arm_neon.h>
+#endif
 
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
@@ -237,6 +242,39 @@ static BROTLI_INLINE size_t BackwardMatchLengthCode(const BackwardMatch* self) {
 
 #define EXPAND_CAT(a, b) CAT(a, b)
 #define CAT(a, b) a ## b
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
+    BROTLI_LITTLE_ENDIAN && BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
+#define BROTLI_SHORT_MATCH_MASK 1
+/* Looks for 2-byte matches at distances [1..|max_backward|), |max_backward| is
+   either 16 or 64. Match at distance D is denoted by bit 64 - D.
+   REQUIRES: 64 bytes before |s| are accessible. */
+static BROTLI_INLINE uint64_t ShortMatchMask(
+    const uint8_t* s, size_t max_backward) {
+  static const uint8_t kBit[16] = {
+      1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+  const uint8x16_t bit = vld1q_u8(kBit);
+  const uint8x16_t b0 = vld1q_dup_u8(s);
+  const uint8x16_t b1 = vld1q_dup_u8(s + 1);
+#define BROTLI_MATCH_16(D) vandq_u8(bit, vandq_u8( \
+      vceqq_u8(vld1q_u8(s - (D)), b0), vceqq_u8(vld1q_u8(s - (D) + 1), b1)))
+  uint8x16_t m0 = BROTLI_MATCH_16(16);
+  if (max_backward == 16) {
+    m0 = vpaddq_u8(m0, m0);
+    m0 = vpaddq_u8(m0, m0);
+    m0 = vpaddq_u8(m0, m0);
+    return (uint64_t)(vgetq_lane_u16(vreinterpretq_u16_u8(m0), 0) & 0xFFFEu)
+        << 48;
+  }
+  m0 = vpaddq_u8(vpaddq_u8(BROTLI_MATCH_16(64), BROTLI_MATCH_16(48)),
+                 vpaddq_u8(BROTLI_MATCH_16(32), m0));
+  m0 = vpaddq_u8(m0, m0);
+  return vgetq_lane_u64(vreinterpretq_u64_u8(m0), 0) & ~(uint64_t)1;
+#undef BROTLI_MATCH_16
+}
+#else
+#define BROTLI_SHORT_MATCH_MASK 0
+#endif
+
 #define FN(X) EXPAND_CAT(X, HASHER())
 
 #define HASHER() H10

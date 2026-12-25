@@ -232,16 +232,25 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
     const size_t max_length_m4 = max_length - 4;
     i = num[key];
     for (; i > down;) {
-      size_t prev_ix = bucket[--i & self->block_mask_];
+      size_t prev_ix;
       uint32_t current4;
-      const size_t backward = cur_ix - prev_ix;
+      size_t backward;
+      if (cur_ix_masked + best_len > ring_buffer_mask) {
+        break;
+      }
+      if (BROTLI_PREDICT_TRUE(best_len <= BROTLI_MAX_LEN_FOR_CANDIDATE_SCAN)) {
+        i = FindNextCandidate(bucket, i, down, self->block_mask_,
+            &data[best_len - 3],
+            BrotliUnalignedRead32(&data[cur_ix_masked + best_len - 3]),
+            (uint32_t)ring_buffer_mask, (uint32_t)(cur_ix - max_backward));
+        if (i <= down) break;
+      }
+      prev_ix = bucket[--i & self->block_mask_];
+      backward = cur_ix - prev_ix;
       if (BROTLI_PREDICT_FALSE(backward > max_backward)) {
         break;
       }
       prev_ix &= ring_buffer_mask;
-      if (cur_ix_masked + best_len > ring_buffer_mask) {
-        break;
-      }
       if (prev_ix + best_len > ring_buffer_mask ||
           /* compare 4 bytes ending at best_len + 1 */
           BrotliUnalignedRead32(&data[cur_ix_masked + best_len - 3]) !=

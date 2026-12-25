@@ -154,6 +154,7 @@ static BROTLI_INLINE BackwardMatch* FN(StoreAndFindMatches)(
     {
       const size_t cur_len = BROTLI_MIN(size_t, best_len_left, best_len_right);
       size_t len;
+      PREFETCH_L1(&forest[FN(LeftChildIndex)(self, prev_ix)]);
       BROTLI_DCHECK(cur_len <= MAX_TREE_COMP_LENGTH);
       len = cur_len +
           FindMatchLengthWithLimit(&data[cur_ix_masked + cur_len],
@@ -216,6 +217,23 @@ static BROTLI_INLINE size_t FN(FindAllMatches)(
   uint32_t dict_matches[BROTLI_MAX_STATIC_DICTIONARY_MATCH_LEN + 1];
   size_t i;
   if (cur_ix < short_match_max_backward) { stop = 0; }
+#if BROTLI_SHORT_MATCH_MASK
+  if (BROTLI_PREDICT_TRUE(cur_ix_masked >= 64 && max_backward >= 64)) {
+    uint64_t candidates =
+        ShortMatchMask(&data[cur_ix_masked], short_match_max_backward);
+    stop = cur_ix;  /* Skip the reference loop. */
+    while (candidates != 0 && best_len <= 2) {
+      const size_t backward = 1 + (size_t)__builtin_clzll(candidates);
+      const size_t len = FindMatchLengthWithLimit(
+          &data[cur_ix_masked - backward], &data[cur_ix_masked], max_length);
+      candidates &= ~((uint64_t)1 << (64 - backward));
+      if (len > best_len) {
+        best_len = len;
+        InitBackwardMatch(matches++, backward, len);
+      }
+    }
+  }
+#endif
   for (i = cur_ix - 1; i > stop && best_len <= 2; --i) {
     size_t prev_ix = i;
     const size_t backward = cur_ix - prev_ix;

@@ -306,6 +306,9 @@ struct BrotliDecoderStateStruct {
   brotli_reg_t num_dist_htrees;
   uint8_t* dist_context_map;
   HuffmanCode* literal_htree;
+  HuffmanCode* context_htrees[64];
+  /* True if fast command loop can resolve dictionary references. */
+  BROTLI_BOOL use_builtin_dictionary;
 
   /* For partial write operations. */
   size_t rb_roundtrips;  /* how many times we went around the ring-buffer */

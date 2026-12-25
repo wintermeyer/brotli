@@ -73,6 +73,8 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
                              uint8_t* block_id) {
   const size_t alphabet_size = FN(HistogramDataSize)();
   const size_t bitmap_len = (num_histograms + 7) >> 3;
+  /* Rows are padded, so that they could be processed by 8 items. */
+  const size_t stride = bitmap_len << 3;
   size_t num_blocks = 1;
   size_t byte_ix;
   size_t i;
@@ -91,15 +93,22 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
    * Non-existing symbol cost: 2 + log2(total_count).
    * Regular symbol cost: -log2(symbol_count / total_count). */
   memset(insert_cost, 0,
-         sizeof(insert_cost[0]) * alphabet_size * num_histograms);
+         sizeof(insert_cost[0]) * alphabet_size * stride);
   for (i = 0; i < num_histograms; ++i) {
     insert_cost[i] = FastLog2((uint32_t)histograms[i].total_count_);
+  }
+  for (i = num_histograms; i < stride; ++i) {
+    /* Padding should never win. */
+    insert_cost[i] = 1e99;
   }
   for (i = alphabet_size; i != 0;) {
     /* Reverse order to use the 0-th row as a temporary storage. */
     --i;
+    for (j = num_histograms; j < stride; ++j) {
+      insert_cost[i * stride + j] = insert_cost[j];
+    }
     for (j = 0; j < num_histograms; ++j) {
-      insert_cost[i * num_histograms + j] =
+      insert_cost[i * stride + j] =
           insert_cost[j] - BitCost(histograms[j].data_[i]);
     }
   }
@@ -110,38 +119,18 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
      position. This difference is capped at the block switch cost, and if it
      reaches block switch cost, it means that when we trace back from the last
      position, we need to switch here. */
-  memset(cost, 0, sizeof(cost[0]) * num_histograms);
-  memset(switch_signal, 0, sizeof(switch_signal[0]) * length * bitmap_len);
+  memset(cost, 0, sizeof(cost[0]) * stride);
   for (byte_ix = 0; byte_ix < length; ++byte_ix) {
-    size_t ix = byte_ix * bitmap_len;
-    size_t symbol = data[byte_ix];
-    size_t insert_cost_ix = symbol * num_histograms;
-    double min_cost = 1e99;
-    double block_switch_cost = block_switch_bitcost;
     static const size_t prologue_length = 2000;
     static const double multiplier = 0.07 / 2000;
-    size_t k;
-    for (k = 0; k < num_histograms; ++k) {
-      /* We are coding the symbol with entropy code k. */
-      cost[k] += insert_cost[insert_cost_ix + k];
-      if (cost[k] < min_cost) {
-        min_cost = cost[k];
-        block_id[byte_ix] = (uint8_t)k;
-      }
-    }
+    double block_switch_cost = block_switch_bitcost;
     /* More blocks for the beginning. */
     if (byte_ix < prologue_length) {
       block_switch_cost *= 0.77 + multiplier * (double)byte_ix;
     }
-    for (k = 0; k < num_histograms; ++k) {
-      cost[k] -= min_cost;
-      if (cost[k] >= block_switch_cost) {
-        const uint8_t mask = (uint8_t)(1u << (k & 7));
-        cost[k] = block_switch_cost;
-        BROTLI_DCHECK((k >> 3) < bitmap_len);
-        switch_signal[ix + (k >> 3)] |= mask;
-      }
-    }
+    block_id[byte_ix] = UpdateCosts(num_histograms,
+        &insert_cost[data[byte_ix] * stride], block_switch_cost, cost,
+        &switch_signal[byte_ix * bitmap_len]);
   }
 
   byte_ix = length - 1;
@@ -344,10 +333,10 @@ static void FN(ClusterBlocks)(MemoryManager* m,
       /* TODO(eustas): should we give a block-switch discount here? */
       best_out = (i == 0) ? histogram_symbols[0] : histogram_symbols[i - 1];
       best_bits = FN(BrotliHistogramBitCostDistance)(
-          tmp, &all_histograms[best_out], tmp + 1);
+          tmp, &all_histograms[best_out], tmp + 1, 1e99);
       for (j = 0; j < num_final_clusters; ++j) {
         const double cur_bits = FN(BrotliHistogramBitCostDistance)(
-            tmp, &all_histograms[clusters[j]], tmp + 1);
+            tmp, &all_histograms[clusters[j]], tmp + 1, best_bits);
         if (cur_bits < best_bits) {
           best_bits = cur_bits;
           best_out = clusters[j];
@@ -451,8 +440,9 @@ static void FN(SplitByteVector)(MemoryManager* m,
     uint8_t* block_ids = BROTLI_ALLOC(m, uint8_t, length);
     size_t num_blocks = 0;
     const size_t bitmaplen = (num_histograms + 7) >> 3;
-    double* insert_cost = BROTLI_ALLOC(m, double, data_size * num_histograms);
-    double* cost = BROTLI_ALLOC(m, double, num_histograms);
+    double* insert_cost =
+        BROTLI_ALLOC(m, double, data_size * (bitmaplen << 3));
+    double* cost = BROTLI_ALLOC(m, double, bitmaplen << 3);
     uint8_t* switch_signal = BROTLI_ALLOC(m, uint8_t, length * bitmaplen);
     uint16_t* new_id = BROTLI_ALLOC(m, uint16_t, num_histograms);
     const size_t iters = params->quality < HQ_ZOPFLIFICATION_QUALITY ? 3 : 10;

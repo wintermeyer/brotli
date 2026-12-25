@@ -72,6 +72,30 @@ static BROTLI_INLINE void BrotliWriteBits(size_t n_bits,
 #endif
 }
 
+/* Writes |len| symbols with the given prefix code.
+   REQUIRES: depth[x] <= 15 */
+static BROTLI_INLINE void BrotliWriteSymbols(
+    const uint8_t* BROTLI_RESTRICT symbols, size_t len,
+    const uint8_t* BROTLI_RESTRICT depth, const uint16_t* BROTLI_RESTRICT bits,
+    size_t* BROTLI_RESTRICT pos, uint8_t* BROTLI_RESTRICT array) {
+  /* Up to 3 * 15 bits per write. */
+  for (; len >= 3; len -= 3) {
+    const size_t s0 = symbols[0];
+    const size_t s1 = symbols[1];
+    const size_t s2 = symbols[2];
+    const size_t n0 = depth[s0];
+    const size_t n1 = n0 + depth[s1];
+    const uint64_t v = (uint64_t)bits[s0] | ((uint64_t)bits[s1] << n0) |
+        ((uint64_t)bits[s2] << n1);
+    BrotliWriteBits(n1 + depth[s2], v, pos, array);
+    symbols += 3;
+  }
+  for (; len != 0; --len) {
+    const size_t s0 = *symbols++;
+    BrotliWriteBits(depth[s0], bits[s0], pos, array);
+  }
+}
+
 static BROTLI_INLINE void BrotliWriteBitsPrepareStorage(
     size_t pos, uint8_t* array) {
   BROTLI_LOG(("WriteBitsPrepareStorage            %10d\n", (int)pos));

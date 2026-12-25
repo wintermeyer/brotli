@@ -157,6 +157,8 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   const size_t cur_ix_masked = cur_ix & ring_buffer_mask;
   /* TODO: compare 4 bytes at once (and set the minimum best len to 4) */
   int compare_char = data[cur_ix_masked + best_len_in];
+  /* Matches shorter than 4 are never accepted. */
+  const uint32_t first4 = BrotliUnalignedRead32(&data[cur_ix_masked]);
   size_t key = FN(HashBytes)(&data[cur_ix_masked]);
   size_t key_out;
   score_t min_score = out->score;
@@ -168,7 +170,8 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   out->len_code_delta = 0;
   if (prev_ix < cur_ix && cached_backward <= max_backward) {
     prev_ix &= (uint32_t)ring_buffer_mask;
-    if (compare_char == data[prev_ix + best_len]) {
+    if (((uint32_t)(compare_char ^ data[prev_ix + best_len]) |
+         (first4 ^ BrotliUnalignedRead32(&data[prev_ix]))) == 0) {
       const size_t len = FindMatchLengthWithLimit(
           &data[prev_ix], &data[cur_ix_masked], max_length);
       if (len >= 4) {
@@ -228,7 +231,9 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
       prev_ix = buckets[keys[i]];
       backward = cur_ix - prev_ix;
       prev_ix &= (uint32_t)ring_buffer_mask;
-      if (compare_char != data[prev_ix + best_len]) {
+      /* Joint condition; separate ones are poorly predictable. */
+      if (((uint32_t)(compare_char ^ data[prev_ix + best_len]) |
+           (first4 ^ BrotliUnalignedRead32(&data[prev_ix]))) != 0) {
         continue;
       }
       if (BROTLI_PREDICT_FALSE(backward == 0 || backward > max_backward)) {

@@ -310,11 +310,7 @@ static BROTLI_INLINE void EmitLiterals(const uint8_t* input, const size_t len,
                                        const uint8_t depth[256],
                                        const uint16_t bits[256],
                                        size_t* storage_ix, uint8_t* storage) {
-  size_t j;
-  for (j = 0; j < len; j++) {
-    const uint8_t lit = input[j];
-    BrotliWriteBits(depth[lit], bits[lit], storage_ix, storage);
-  }
+  BrotliWriteSymbols(input, len, depth, bits, storage_ix, storage);
 }
 
 /* REQUIRES: len <= 1 << 24. */

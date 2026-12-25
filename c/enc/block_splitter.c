@@ -17,6 +17,10 @@
 #include "memory.h"
 #include "quality.h"
 
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
+#include <arm_neon.h>
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -76,6 +80,111 @@ static BROTLI_INLINE uint32_t MyRand(uint32_t* seed) {
   /* Initial seed should be 7. In this case, loop length is (1 << 29). */
   *seed *= 16807U;
   return *seed;
+}
+
+/* Inner loop of FindBlocks: adds |insert_cost| to |cost|, normalizes it so that
+   the minimum is 0, and caps with |block_switch_cost|. Sets bits in |signal|
+   for capped items. Returns index of the (first) minimal item.
+   Arrays are padded with huge values to have size divisible by 8. */
+static BROTLI_INLINE uint8_t UpdateCostsC(size_t num_histograms,
+    const double* BROTLI_RESTRICT insert_cost, double block_switch_cost,
+    double* BROTLI_RESTRICT cost, uint8_t* BROTLI_RESTRICT signal) {
+  double min_cost = 1e99;
+  size_t best = 0;
+  size_t k;
+  for (k = 0; k < num_histograms; ++k) {
+    /* We are coding the symbol with entropy code k. */
+    cost[k] += insert_cost[k];
+    if (cost[k] < min_cost) {
+      min_cost = cost[k];
+      best = k;
+    }
+  }
+  memset(signal, 0, (num_histograms + 7) >> 3);
+  for (k = 0; k < num_histograms; ++k) {
+    cost[k] -= min_cost;
+    if (cost[k] >= block_switch_cost) {
+      cost[k] = block_switch_cost;
+      signal[k >> 3] |= (uint8_t)(1u << (k & 7));
+    }
+  }
+  return (uint8_t)best;
+}
+
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
+    defined(BROTLI_TZCNT64)
+/* Bit-exact: every item goes through the same two additions. */
+static BROTLI_INLINE uint8_t UpdateCosts(size_t num_histograms,
+    const double* BROTLI_RESTRICT insert_cost, double block_switch_cost,
+    double* BROTLI_RESTRICT cost, uint8_t* BROTLI_RESTRICT signal) {
+  static const uint16_t kBit[8] = {1, 2, 4, 8, 16, 32, 64, 128};
+  const uint16x8_t bit = vld1q_u16(kBit);
+  const float64x2_t cap = vdupq_n_f64(block_switch_cost);
+  float64x2_t m0 = vdupq_n_f64(1e99);
+  float64x2_t m1 = m0;
+  float64x2_t m2 = m0;
+  float64x2_t m3 = m0;
+  float64x2_t min_cost;
+  size_t best = 0;
+  uint32_t zeros = 0;
+  size_t k;
+  for (k = 0; k < num_histograms; k += 8) {
+    const float64x2_t c0 =
+        vaddq_f64(vld1q_f64(cost + k), vld1q_f64(insert_cost + k));
+    const float64x2_t c1 =
+        vaddq_f64(vld1q_f64(cost + k + 2), vld1q_f64(insert_cost + k + 2));
+    const float64x2_t c2 =
+        vaddq_f64(vld1q_f64(cost + k + 4), vld1q_f64(insert_cost + k + 4));
+    const float64x2_t c3 =
+        vaddq_f64(vld1q_f64(cost + k + 6), vld1q_f64(insert_cost + k + 6));
+    vst1q_f64(cost + k, c0);
+    vst1q_f64(cost + k + 2, c1);
+    vst1q_f64(cost + k + 4, c2);
+    vst1q_f64(cost + k + 6, c3);
+    m0 = vminq_f64(m0, c0);
+    m1 = vminq_f64(m1, c1);
+    m2 = vminq_f64(m2, c2);
+    m3 = vminq_f64(m3, c3);
+  }
+  min_cost = vdupq_n_f64(
+      vminvq_f64(vminq_f64(vminq_f64(m0, m1), vminq_f64(m2, m3))));
+  for (k = 0; k < num_histograms; k += 8) {
+    const float64x2_t c0 = vsubq_f64(vld1q_f64(cost + k), min_cost);
+    const float64x2_t c1 = vsubq_f64(vld1q_f64(cost + k + 2), min_cost);
+    const float64x2_t c2 = vsubq_f64(vld1q_f64(cost + k + 4), min_cost);
+    const float64x2_t c3 = vsubq_f64(vld1q_f64(cost + k + 6), min_cost);
+    const uint32x4_t s0 = vuzp1q_u32(vreinterpretq_u32_u64(vcgeq_f64(c0, cap)),
+                                     vreinterpretq_u32_u64(vcgeq_f64(c1, cap)));
+    const uint32x4_t s1 = vuzp1q_u32(vreinterpretq_u32_u64(vcgeq_f64(c2, cap)),
+                                     vreinterpretq_u32_u64(vcgeq_f64(c3, cap)));
+    const uint16x8_t s = vuzp1q_u16(vreinterpretq_u16_u32(s0),
+                                    vreinterpretq_u16_u32(s1));
+    signal[k >> 3] = (uint8_t)vaddvq_u16(vandq_u16(s, bit));
+    if (zeros == 0) {
+      const uint32x4_t z0 = vuzp1q_u32(vreinterpretq_u32_u64(vceqzq_f64(c0)),
+                                       vreinterpretq_u32_u64(vceqzq_f64(c1)));
+      const uint32x4_t z1 = vuzp1q_u32(vreinterpretq_u32_u64(vceqzq_f64(c2)),
+                                       vreinterpretq_u32_u64(vceqzq_f64(c3)));
+      const uint16x8_t z = vuzp1q_u16(vreinterpretq_u16_u32(z0),
+                                      vreinterpretq_u16_u32(z1));
+      zeros = vaddvq_u16(vandq_u16(z, bit));
+      best = k;
+    }
+    vst1q_f64(cost + k, vminq_f64(c0, cap));
+    vst1q_f64(cost + k + 2, vminq_f64(c1, cap));
+    vst1q_f64(cost + k + 4, vminq_f64(c2, cap));
+    vst1q_f64(cost + k + 6, vminq_f64(c3, cap));
+  }
+  return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
+}
+#else
+#define UpdateCosts UpdateCostsC
+#endif
+
+/* Reference implementation is always compiled, to stay testable. */
+BROTLI_UNUSED_FUNCTION void BlockSplitterSuppressUnusedFunctions(void) {
+  BROTLI_UNUSED(&BlockSplitterSuppressUnusedFunctions);
+  BROTLI_UNUSED(&UpdateCostsC);
 }
 
 static BROTLI_INLINE double BitCost(size_t count) {

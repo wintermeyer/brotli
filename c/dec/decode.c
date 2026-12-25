@@ -1247,6 +1247,10 @@ static BROTLI_INLINE void PrepareLiteralDecoding(BrotliDecoderState* s) {
   s->trivial_literal_context = (trivial >> (block_type & 31)) & 1;
   s->literal_htree = s->literal_hgroup.htrees[s->context_map_slice[0]];
   context_mode = s->context_modes[block_type] & 3;
+  if (!s->trivial_literal_context) {
+    size_t i;
+    for (i = 0; i < 64; ++i) s->context_htrees[i] = s->literal_hgroup.htrees[s->context_map_slice[i]];
+  }
   s->context_lookup = BROTLI_CONTEXT_LUT(context_mode);
 }
 
@@ -1997,6 +2001,44 @@ static BROTLI_INLINE BROTLI_BOOL CheckInputAmount(
     }                                           \
   }
 
+/* Fast command loop relies on cheap unaligned 64-bit little-endian loads and
+   plain HuffmanCode layout (see huffman.h). */
+#if (BROTLI_64_BITS) && BROTLI_LITTLE_ENDIAN && \
+    !defined(BROTLI_HUFFMAN_CODE_FAST_LOAD) && !defined(BROTLI_ENABLE_LOG)
+#define BROTLI_FAST_COMMAND_LOOP 1
+#else
+#define BROTLI_FAST_COMMAND_LOOP 0
+#endif
+
+#if BROTLI_FAST_COMMAND_LOOP
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
+/* Row D replicates the first D bytes all over the vector. */
+static const uint8_t kOverlapShuffle[16][16] = {
+  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+  { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+  { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 },
+  { 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2, 0 },
+  { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 },
+  { 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0, 1, 2, 3, 4, 0 },
+  { 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3 },
+  { 0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6, 0, 1 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 2, 3, 4, 5 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 1, 2, 3, 4 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 1, 2 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 0, 1 },
+  { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0 },
+};
+/* Largest multiple of index that fits vector. */
+static const uint8_t kOverlapStep[16] = {
+  0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15
+};
+#endif
+#include "command_loop_inc.h"  /* NOLINT(build/include) */
+#endif  /* BROTLI_FAST_COMMAND_LOOP */
+
 static BROTLI_INLINE BrotliDecoderErrorCode ProcessCommandsInternal(
     int safe, BrotliDecoderState* s) {
   int pos = s->pos;
@@ -2030,6 +2072,23 @@ CommandBegin:
   if (safe) {
     s->state = BROTLI_STATE_COMMAND_BEGIN;
   }
+#if BROTLI_FAST_COMMAND_LOOP
+  if (!safe) {
+    FastLoopExit fast_loop_exit;
+    s->pos = pos;
+    fast_loop_exit = ProcessCommandsFast(s, &i);
+    pos = s->pos;
+    switch (fast_loop_exit) {
+      case FAST_LOOP_COMMAND_INNER: goto CommandInner;
+      case FAST_LOOP_POST_DECODE_LITERALS: goto CommandPostDecodeLiterals;
+      case FAST_LOOP_POST_DECODE_DISTANCE: goto CommandPostDecodeDistance;
+      case FAST_LOOP_METABLOCK_DONE:
+        s->state = BROTLI_STATE_METABLOCK_DONE;
+        goto saveStateAndReturn;
+      case FAST_LOOP_COMMAND_BEGIN: break;
+    }
+  }
+#endif
   if (!CheckInputAmount(safe, br)) {
     s->state = BROTLI_STATE_COMMAND_BEGIN;
     result = BROTLI_DECODER_NEEDS_MORE_INPUT;
@@ -2185,6 +2244,9 @@ CommandPostDecodeLiterals:
     }
     BROTLI_SAFE(ReadDistance(s, br));
   }
+#if BROTLI_FAST_COMMAND_LOOP
+CommandPostDecodeDistance:
+#endif
   BROTLI_LOG(("[ProcessCommandsInternal] pos = %d distance = %d\n",
               pos, s->distance_code));
   if (s->max_distance != s->max_backward_distance) {
