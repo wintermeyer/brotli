@@ -46,6 +46,8 @@ typedef struct {
    * "composite" hasher uses up to 4 allocations.
    */
   void* extra[4];
+  /* What was allocated for |extra|, which is aligned. */
+  void* extra_alloc[4];
 
   /**
    * False before the first invocation of HasherSetup (where "extra" memory)
@@ -479,6 +481,8 @@ typedef struct {
   } privat;
 } Hasher;
 
+#define BROTLI_HASHER_ALIGNMENT 64
+
 /* MUST be invoked before any other method. */
 static BROTLI_INLINE void HasherInit(Hasher* hasher) {
   hasher->common.is_setup_ = BROTLI_FALSE;
@@ -486,14 +490,21 @@ static BROTLI_INLINE void HasherInit(Hasher* hasher) {
   hasher->common.extra[1] = NULL;
   hasher->common.extra[2] = NULL;
   hasher->common.extra[3] = NULL;
+  hasher->common.extra_alloc[0] = NULL;
+  hasher->common.extra_alloc[1] = NULL;
+  hasher->common.extra_alloc[2] = NULL;
+  hasher->common.extra_alloc[3] = NULL;
   hasher->common.base64_regions = NULL;
 }
 
 static BROTLI_INLINE void DestroyHasher(MemoryManager* m, Hasher* hasher) {
-  if (hasher->common.extra[0] != NULL) BROTLI_FREE(m, hasher->common.extra[0]);
-  if (hasher->common.extra[1] != NULL) BROTLI_FREE(m, hasher->common.extra[1]);
-  if (hasher->common.extra[2] != NULL) BROTLI_FREE(m, hasher->common.extra[2]);
-  if (hasher->common.extra[3] != NULL) BROTLI_FREE(m, hasher->common.extra[3]);
+  size_t i;
+  for (i = 0; i < 4; ++i) {
+    if (hasher->common.extra_alloc[i] != NULL) {
+      BROTLI_FREE(m, hasher->common.extra_alloc[i]);
+    }
+    hasher->common.extra[i] = NULL;
+  }
   if (hasher->common.base64_regions != NULL) {
     BROTLI_FREE(m, hasher->common.base64_regions);
   }
@@ -531,8 +542,17 @@ static BROTLI_INLINE void HasherSetup(MemoryManager* m, Hasher* hasher,
     HasherSize(params, one_shot, input_size, alloc_size);
     for (i = 0; i < 4; ++i) {
       if (alloc_size[i] == 0) continue;
-      hasher->common.extra[i] = BROTLI_ALLOC(m, uint8_t, alloc_size[i]);
-      if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(hasher->common.extra[i])) return;
+      /* Tables start at a cache line, so that a bucket of 64 bytes, or a
+         multiple of it, does not reach into one line more than needed. Memory
+         of malloc is often 16 bytes off. */
+      hasher->common.extra_alloc[i] = BROTLI_ALLOC(
+          m, uint8_t, alloc_size[i] + BROTLI_HASHER_ALIGNMENT - 1);
+      if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(hasher->common.extra_alloc[i])) {
+        return;
+      }
+      hasher->common.extra[i] = (uint8_t*)hasher->common.extra_alloc[i] +
+          ((0u - (size_t)(uintptr_t)hasher->common.extra_alloc[i]) &
+           (BROTLI_HASHER_ALIGNMENT - 1));
     }
     if (params->base64_mode && params->max_base64_regions > 0) {
       hasher->common.base64_regions = BROTLI_ALLOC(
