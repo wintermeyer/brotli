@@ -10,24 +10,24 @@ seconds as percent, too: 50 s would be 50 % of the original time.
 <!-- summary:begin (tests/perf/update_readme.py) -->
 ```text
 Level 11 (default): make files as small as possible
-  original           ████████████████████████████████████████  100 s
-  new, Mac           ██████████████████                         45 s
-  new, Intel server  █████████████████████                      52 s
+  original                           █████████████████████████  100 s
+  new, Mac (Apple M4)                ███████████                 45 s
+  new, server (Intel Xeon Gold 6346) █████████████               52 s
 
 Level 5: balanced, fairly small and fairly quick
-  original           ████████████████████████████████████████  100 s
-  new, Mac           ██████████████████████████████████████     94 s
-  new, Intel server  ██████████████████████████████████████     96 s
+  original                           █████████████████████████  100 s
+  new, Mac (Apple M4)                ████████████████████████    94 s
+  new, server (Intel Xeon Gold 6346) ████████████████████████    96 s
 
 Level 1: be quick, size matters less
-  original           ████████████████████████████████████████  100 s
-  new, Mac           █████████████████████████████              73 s
-  new, Intel server  ██████████████████████████████████         85 s
+  original                           █████████████████████████  100 s
+  new, Mac (Apple M4)                ██████████████████          73 s
+  new, server (Intel Xeon Gold 6346) █████████████████████       85 s
 
 Unpack files (made with level 11)
-  original           ████████████████████████████████████████  100 s
-  new, Mac           ██████████████████████████████████         85 s
-  new, Intel server  ██████████████████████████████████         85 s
+  original                           █████████████████████████  100 s
+  new, Mac (Apple M4)                █████████████████████       85 s
+  new, server (Intel Xeon Gold 6346) █████████████████████       85 s
 ```
 <!-- summary:end -->
 
@@ -40,7 +40,7 @@ Vanilla is `google/brotli` at commit `eb91887`. q0 to q11 are the
 compression levels: 0 is the quickest, 11 creates the smallest files.
 
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
-| Compression | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
+| Compression | Apple M4 vanilla | Apple M4 this repo | gain | Xeon 6346 vanilla | Xeon 6346 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
 | q0 | 751 | 993 | **+32 %** | 443 | 531 | **+20 %** |
 | q1 | 470 | 645 | **+37 %** | 319 | 376 | **+18 %** |
@@ -55,7 +55,7 @@ compression levels: 0 is the quickest, 11 creates the smallest files.
 | q10 | 2.59 | 4.57 | **+77 %** | 1.62 | 2.48 | **+53 %** |
 | q11 | 1.04 | 2.29 | **+120 %** | 0.66 | 1.26 | **+91 %** |
 
-| Decompression of | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
+| Decompression of | Apple M4 vanilla | Apple M4 this repo | gain | Xeon 6346 vanilla | Xeon 6346 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
 | q1 | 556 | 669 | **+20 %** | 393 | 410 | **+4 %** |
 | q5 | 669 | 811 | **+21 %** | 460 | 529 | **+15 %** |
@@ -64,9 +64,12 @@ compression levels: 0 is the quickest, 11 creates the smallest files.
 <!-- benchmark:end -->
 
 MB/s of uncompressed data on one thread, higher is better. Geometric mean over
-8 files, window size 22, best of 3 interleaved runs. arm64 is an Apple M4 (Apple
-clang), x86-64 an Intel Xeon Gold 6346 (Linux, GCC 14). Gains depend on the
-data: single files range from about -11 % to several times faster.
+8 files, window size 22, best of 3 interleaved runs. Gains depend on the data:
+single files range from about -11 % to several times faster.
+
+* **Apple M4** (arm64, 10 cores: 4 performance, 6 efficiency), macOS, Apple clang
+* **Intel Xeon Gold 6346 @ 3.10 GHz** (x86-64, 16 cores, up to 3.6 GHz), Debian
+  13, GCC 14.2
 
 Compressed output was byte-identical to vanilla in every test, also on an AMD
 EPYC 9254.

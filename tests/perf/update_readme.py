@@ -52,11 +52,14 @@ def summary(arm, x86):
   for key, job in JOBS:
     lines.append(job)
     bars = [("original", 100)]
-    for name, rows in (("new, Mac", arm), ("new, Intel server", x86)):
+    for name, rows in (
+        ("new, Mac (Apple M4)", arm),
+        ("new, server (Intel Xeon Gold 6346)", x86),
+    ):
       old, new, _ = rows[key]
       bars.append((name, round(100 * old / new)))
     for name, seconds in bars:
-      lines.append(f"  {name:<18} {'█' * round(seconds / 2.5):<40}  {seconds:>3} s")
+      lines.append(f"  {name:<34} {'█' * round(seconds / 4):<25}  {seconds:>3} s")
     lines.append("")
   return "```text\n" + "\n".join(lines[:-1]) + "\n```\n"
 
@@ -70,8 +73,8 @@ def replace(text, begin, end, body):
 
 def table(mode, title, arm, x86):
   out = [
-      f"| {title} | arm64 vanilla | arm64 this repo | gain "
-      "| x86-64 vanilla | x86-64 this repo | gain |",
+      f"| {title} | Apple M4 vanilla | Apple M4 this repo | gain "
+      "| Xeon 6346 vanilla | Xeon 6346 this repo | gain |",
       "|---|--:|--:|--:|--:|--:|--:|",
   ]
   for key in EXPECTED:

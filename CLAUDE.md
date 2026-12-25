@@ -24,7 +24,7 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
 - Run the benchmarks one after another on an idle machine. Repeat a run whose
   vanilla column is far off the table in `README.md`.
 - x86-64 numbers come from real hardware. Take a machine with low load, and name
-  its CPU in `README.md`, never its host name. Ask for the host if unknown.
+  its exact CPU in `README.md` and `update_readme.py`, never its host name. Ask for the host if unknown.
 - `tests/perf/x86.sh` (Rosetta) is for quick checks only. It needs
   `container system start`; stop the service afterwards if it was not running.
 
