@@ -214,7 +214,79 @@ def zstd_unpack(arm, x86):
   return "\n".join(out) + "\n"
 
 
+def duration(seconds):
+  if seconds < 10:
+    return f"{seconds:.1f} s"
+  if seconds < 60:
+    return f"{seconds:.0f} s"
+  return f"{int(seconds // 60)} min {int(seconds % 60):02d} s"
+
+
+# Title, data, level of Brotli, column of the speed (1 pack, 2 unpack).
+ZSTD_CASES = [
+    ("Ordinary files, packed quickly", "files", 1, 1),
+    ("Ordinary files, packed to a medium size", "files", 5, 1),
+    ("A web page, packed quickly", "page", 1, 1),
+    ("A web page, packed small", "page", 5, 1),
+    ("Smallest size, whatever it takes (ordinary files)", "files", 11, 1),
+    ("Unpacking the web page that was packed small", "page", 5, 2),
+]
+
+
+def zstd_summary(arm, x86):
+  """One gigabyte on the server: bars are time, at the same packed size."""
+  lines = []
+  for title, data, q, column in ZSTD_CASES:
+    size = x86[data, "brotli-new", q][0]
+    level = zstd_match(x86, data, size)
+    verdicts = []
+    for rows in (x86, arm):
+      other = level if level is not None else 22
+      new = rows[data, "brotli-new", q][column]
+      old = rows[data, "brotli-base", q][column]
+      z = rows[data, "zstd", other][column]
+      if level is None:
+        verdicts.append(("Brotli", None))
+      else:
+        verdicts.append(("Brotli", new / z) if new > z else ("zstd", z / new))
+        # The text of README.md says, that the new code changes no winner.
+        if (old > z) != (new > z):
+          sys.exit(f"{title}: the winner is not the one of vanilla anymore")
+    if verdicts[0][0] != verdicts[1][0]:
+      sys.exit(f"{title}: the winner depends on the machine")
+    other = level if level is not None else 22
+    bars = [
+        (f"Brotli q{q}, original", x86[data, "brotli-base", q]),
+        (f"Brotli q{q}, new", x86[data, "brotli-new", q]),
+        (f"zstd level {other}", x86[data, "zstd", other]),
+    ]
+    longest = max(1000 / row[column] for _, row in bars)
+    lines.append(title)
+    for name, row in bars:
+      seconds = 1000 / row[column]
+      bar = "█" * max(1, round(25 * seconds / longest))
+      lines.append(f"  {name:<21} {bar:<25} {duration(seconds):>12}"
+                   f"   {row[0]:.1f} % of the size")
+    winner, factor = verdicts[0]
+    if factor is None:
+      slower = bars[2][1][column] / bars[1][1][column]
+      lines.append("  => Brotli wins on size, zstd cannot pack this small. "
+                   f"It takes {slower:.1f} times as long")
+    else:
+      lines.append(f"  => {winner} wins: {factor:.1f} times as fast at the same size")
+    lines.append("")
+  return "```text\n" + "\n".join(lines[:-1]) + "\n```\n"
+
+
 def zstd(arm, x86):
+  return (zstd_summary(arm, x86)
+          + "\n<details>\n<summary>All levels on both machines</summary>\n\n"
+          "For every level of Brotli the fastest level of zstd that packs at "
+          "least as\nsmall. The faster one is bold.\n\n" + zstd_tables(arm, x86)
+          + "\n</details>\n")
+
+
+def zstd_tables(arm, x86):
   return ("The 6 files, packing in MB/s:\n\n" + zstd_table("files", arm, x86)
           + "\nThe web page, packing in MB/s:\n\n"
           + zstd_table("page", arm, x86)

@@ -133,11 +133,55 @@ servers, and Cloudflare [measured](https://blog.cloudflare.com/new-standards/) i
 2024 that zstd level 3 packed its traffic 42 % faster than Brotli, at a ratio of
 2.86 against 3.08.
 
-The tables take every level of Brotli and look for the fastest level of zstd
-1.6.0 that packs at least as small. The faster one is bold. Does the faster
-Brotli change the choice?
+Does the faster Brotli change the choice? Each block below is one job: one
+gigabyte on the server (Xeon Gold 6346), packed to the same size by both. The
+shorter bar wins.
 
 <!-- zstd:begin (tests/perf/update_readme.py) -->
+```text
+Ordinary files, packed quickly
+  Brotli q1, original   █████████████████████████        3.6 s   33.7 % of the size
+  Brotli q1, new        ██████████████████████           3.2 s   33.7 % of the size
+  zstd level 1          ██████████████████               2.5 s   33.1 % of the size
+  => zstd wins: 1.3 times as fast at the same size
+
+Ordinary files, packed to a medium size
+  Brotli q5, original   █████████████████████████         19 s   29.8 % of the size
+  Brotli q5, new        ████████████████████████          19 s   29.8 % of the size
+  zstd level 5          ██████████                       8.0 s   29.6 % of the size
+  => zstd wins: 2.3 times as fast at the same size
+
+A web page, packed quickly
+  Brotli q1, original   █████████████████████████        1.7 s   14.2 % of the size
+  Brotli q1, new        ███████████████████████          1.6 s   14.2 % of the size
+  zstd level 1          ███████████████████              1.3 s   13.8 % of the size
+  => zstd wins: 1.2 times as fast at the same size
+
+A web page, packed small
+  Brotli q5, original   ██████                            11 s   10.7 % of the size
+  Brotli q5, new        ██████                            10 s   10.7 % of the size
+  zstd level 15         █████████████████████████         43 s   10.7 % of the size
+  => Brotli wins: 4.2 times as fast at the same size
+
+Smallest size, whatever it takes (ordinary files)
+  Brotli q11, original  █████████████████████████  25 min 15 s   22.0 % of the size
+  Brotli q11, new       ██████████████             14 min 29 s   22.0 % of the size
+  zstd level 22         ████                        4 min 15 s   25.3 % of the size
+  => Brotli wins on size, zstd cannot pack this small. It takes 3.4 times as long
+
+Unpacking the web page that was packed small
+  Brotli q5, original   █████████████████████████        1.3 s   10.7 % of the size
+  Brotli q5, new        ████████████████████             1.0 s   10.7 % of the size
+  zstd level 15         ███████                          0.3 s   10.7 % of the size
+  => zstd wins: 3.1 times as fast at the same size
+```
+
+<details>
+<summary>All levels on both machines</summary>
+
+For every level of Brotli the fastest level of zstd that packs at least as
+small. The faster one is bold.
+
 The 6 files, packing in MB/s:
 
 | Brotli | Size | zstd as small | M4 vanilla | M4 new | M4 zstd | Xeon vanilla | Xeon new | Xeon zstd |
@@ -178,17 +222,19 @@ Unpacking in MB/s, slowest to fastest level:
 |---|--:|--:|--:|--:|--:|--:|
 | The 6 files | 530 to 705 | 646 to 902 | 1,780 to 2,154 | 344 to 471 | 427 to 555 | 1,210 to 1,429 |
 | The web page | 1,281 to 1,752 | 1,557 to 2,257 | 4,418 to 5,283 | 776 to 1,076 | 944 to 1,299 | 2,521 to 3,018 |
+
+</details>
 <!-- zstd:end -->
 
-No. It makes Brotli cheaper where it was already the choice:
+No. The new code changes none of the winners, it makes Brotli cheaper where it
+was already the choice:
 
-* **Ordinary files:** zstd is ahead at nearly every size it can reach, mostly
-  about twice as fast as the new Brotli. Only q10 and q11 pack smaller than zstd does at
-  its highest level, and those two levels gained the most.
-* **The web page:** up to q4 zstd is ahead or level. From q5 on Brotli packs so
-  small that zstd needs its slow levels to match, and Brotli is several times
-  faster there. Vanilla already was. One page is one sample.
-* **Unpacking:** zstd is more than twice as fast everywhere.
+* **Take zstd** for ordinary files, for anything packed quickly, and whenever
+  unpacking speed counts.
+* **Take Brotli** for web pages that are packed small (q5 and up), and when the
+  smallest size is worth any time.
+
+The web page is a single sample.
 
 One thread each, memory reused between runs. Brotli has a window of 4 MB at
 every level, zstd the window its level picks. `exe` is not among the files here,
