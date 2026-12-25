@@ -21,9 +21,12 @@ everything generated goes to `tests/perf/bin`, which git ignores.
 * `web.sh` measures the home page of The New York Times, whole and cut to smaller
   sizes. It downloads the page from the Internet Archive once and checks its hash;
   the page is not part of the repository.
+* `zstd.sh` measures size and speed against zstd, for six of the files and for
+  the page of `web.sh`. It downloads a release of zstd once and checks its hash;
+  zstd is not part of the repository.
 * `x86.sh compare.sh` or `x86.sh verify.sh` does the same as x86-64 Linux on a
   Mac with Apple silicon. Speed under Rosetta is only an indication.
-* `remote.sh user@host compare.sh` (also `web.sh`, `verify.sh`) does it on
+* `remote.sh user@host compare.sh` (also `web.sh`, `zstd.sh`, `verify.sh`) does it on
   a real Linux machine over ssh, pinned to an idle core, and cleans up.
-* `update_readme.py` writes the results of the last `compare.sh` and `web.sh`, both
+* `update_readme.py` writes the results of the last `compare.sh`, `web.sh` and `zstd.sh`, both
   local and by `remote.sh`, to the summary and the tables of the main `README.md`.

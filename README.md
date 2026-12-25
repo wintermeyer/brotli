@@ -124,6 +124,76 @@ when unpacking. They never got slower here.
 | 1,410 KiB (all) | +25 % | +11 % | +133 % | +26 % | +6 % | +8 % | +102 % | +23 % |
 <!-- size:end -->
 
+### And zstd?
+
+Zstandard won a lot of ground because it is fast. Meta
+[replaced zlib with it](https://engineering.fb.com/2018/12/19/core-infra/zstandard/)
+in 2018, Chrome 123 and Firefox 126 [accept it](https://caniuse.com/zstd) from web
+servers, and Cloudflare [measured](https://blog.cloudflare.com/new-standards/) in
+2024 that zstd level 3 packed its traffic 42 % faster than Brotli, at a ratio of
+2.86 against 3.08.
+
+The tables take every level of Brotli and look for the fastest level of zstd
+1.6.0 that packs at least as small. The faster one is bold. Does the faster
+Brotli change the choice?
+
+<!-- zstd:begin (tests/perf/update_readme.py) -->
+The 6 files, packing in MB/s:
+
+| Brotli | Size | zstd as small | M4 vanilla | M4 new | M4 zstd | Xeon vanilla | Xeon new | Xeon zstd |
+|---|--:|---|--:|--:|--:|--:|--:|--:|
+| q0 | 36.0 % | level 1 (33.1 %) | 697 | 828 | **828** | 395 | **436** | 401 |
+| q1 | 33.7 % | level 1 (33.1 %) | 415 | 529 | **828** | 281 | 316 | **401** |
+| q2 | 31.5 % | level 3 (30.8 %) | 255 | 281 | **538** | 141 | 146 | **287** |
+| q3 | 31.1 % | level 3 (30.8 %) | 230 | 266 | **538** | 118 | 122 | **287** |
+| q4 | 29.8 % | level 5 (29.6 %) | 177 | 195 | **241** | 83.1 | 87.6 | **125** |
+| q5 | 29.8 % | level 5 (29.6 %) | 101 | 106 | **241** | 52.3 | 53.6 | **125** |
+| q6 | 29.4 % | level 6 (28.8 %) | 87.7 | 90.7 | **178** | 45.7 | 47.0 | **90.8** |
+| q7 | 28.9 % | level 6 (28.8 %) | 73.3 | 79.6 | **178** | 36.5 | 40.2 | **90.8** |
+| q8 | 28.7 % | level 7 (28.4 %) | 62.3 | 72.2 | **158** | 32.1 | 35.8 | **79.0** |
+| q9 | 28.3 % | level 9 (28.1 %) | 46.8 | 53.9 | **121** | 24.1 | 27.9 | **62.8** |
+| q10 | 24.8 % | none | 2.74 | **4.40** | – | 1.67 | **2.40** | – |
+| q11 | 22.0 % | none | 1.05 | **2.05** | – | 0.66 | **1.15** | – |
+
+The web page, packing in MB/s:
+
+| Brotli | Size | zstd as small | M4 vanilla | M4 new | M4 zstd | Xeon vanilla | Xeon new | Xeon zstd |
+|---|--:|---|--:|--:|--:|--:|--:|--:|
+| q0 | 15.3 % | level 1 (13.8 %) | 1,656 | **1,771** | 1,697 | 753 | 790 | **799** |
+| q1 | 14.2 % | level 1 (13.8 %) | 887 | 1,124 | **1,697** | 600 | 640 | **799** |
+| q2 | 12.9 % | level 3 (12.3 %) | 500 | 554 | **1,343** | 284 | 288 | **608** |
+| q3 | 12.3 % | level 3 (12.3 %) | 468 | 520 | **1,343** | 241 | 249 | **608** |
+| q4 | 11.7 % | level 5 (11.4 %) | 433 | 457 | **468** | 189 | 196 | **246** |
+| q5 | 10.7 % | level 15 (10.7 %) | 185 | **205** | 43.0 | 91.3 | **98.4** | 23.4 |
+| q6 | 10.6 % | level 17 (10.4 %) | 172 | **191** | 19.9 | 84.8 | **91.0** | 12.5 |
+| q7 | 10.5 % | level 17 (10.4 %) | 145 | **165** | 19.9 | 72.7 | **81.7** | 12.5 |
+| q8 | 10.5 % | level 17 (10.4 %) | 133 | **151** | 19.9 | 67.3 | **75.6** | 12.5 |
+| q9 | 10.4 % | level 17 (10.4 %) | 113 | **130** | 19.9 | 57.4 | **65.1** | 12.5 |
+| q10 | 9.6 % | none | 5.30 | **8.81** | – | 3.23 | **4.79** | – |
+| q11 | 9.4 % | none | 1.39 | **3.24** | – | 0.90 | **1.82** | – |
+
+Unpacking in MB/s, slowest to fastest level:
+
+| Unpacking | M4 vanilla | M4 new | M4 zstd | Xeon vanilla | Xeon new | Xeon zstd |
+|---|--:|--:|--:|--:|--:|--:|
+| The 6 files | 530 to 705 | 646 to 902 | 1,780 to 2,154 | 344 to 471 | 427 to 555 | 1,210 to 1,429 |
+| The web page | 1,281 to 1,752 | 1,557 to 2,257 | 4,418 to 5,283 | 776 to 1,076 | 944 to 1,299 | 2,521 to 3,018 |
+<!-- zstd:end -->
+
+No. It makes Brotli cheaper where it was already the choice:
+
+* **Ordinary files:** zstd is ahead at nearly every size it can reach, mostly
+  about twice as fast as the new Brotli. Only q10 and q11 pack smaller than zstd does at
+  its highest level, and those two levels gained the most.
+* **The web page:** up to q4 zstd is ahead or level. From q5 on Brotli packs so
+  small that zstd needs its slow levels to match, and Brotli is several times
+  faster there. Vanilla already was. One page is one sample.
+* **Unpacking:** zstd is more than twice as fast everywhere.
+
+One thread each, memory reused between runs. Brotli has a window of 4 MB at
+every level, zstd the window its level picks. `exe` is not among the files here,
+it differs between the machines. To reproduce: `tests/perf/zstd.sh`
+
 ---
 
 <p align="center">

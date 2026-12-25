@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrites the summary and the benchmark tables in README.md.
 
-Uses results of the last full runs of compare.sh and web.sh, on an Apple silicon
-Mac, and on x86-64 Linux by "remote.sh <host> compare.sh" and "... web.sh".
+Uses results of the last full runs of compare.sh, web.sh and zstd.sh, on an Apple
+silicon Mac, and on x86-64 Linux by "remote.sh <host> compare.sh" and so on.
 """
 
 import pathlib
@@ -21,6 +21,11 @@ SIZE_BEGIN = "<!-- size:begin (tests/perf/update_readme.py) -->\n"
 SIZE_END = "<!-- size:end -->\n"
 RANGE_BEGIN = "<!-- range:begin (tests/perf/update_readme.py) -->\n"
 RANGE_END = "<!-- range:end -->\n"
+ZSTD_BEGIN = "<!-- zstd:begin (tests/perf/update_readme.py) -->\n"
+ZSTD_END = "<!-- zstd:end -->\n"
+ZSTD_ROW = re.compile(
+    r"^(brotli-base|brotli-new|zstd) (\d+)\s+(files|page)\s+([\d.]+)%"
+    r"\s+([\d.]+)\s+([\d.]+)$")
 WEB_ROW = re.compile(
     r"^([ed]) q(\d+)\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%\s+(\d+)$")
 WEB_JOBS = [("e", 1), ("e", 5), ("e", 6), ("e", 11), ("d", 11)]
@@ -137,6 +142,86 @@ def spread(arm, x86):
   return f"single files range from {low:+.0f} % to {high:+.0f} %.\n"
 
 
+def load_zstd(platform):
+  """Returns {(set, compressor, level): (size in percent, pack, unpack)}."""
+  path = HERE / "bin" / platform / "zstd.txt"
+  rows = {}
+  for line in path.read_text().splitlines():
+    m = ZSTD_ROW.match(line)
+    if m:
+      rows[m[3], m[1], int(m[2])] = (float(m[4]), float(m[5]), float(m[6]))
+  levels = {key[2] for key in rows if key[1] == "brotli-new"}
+  if levels != set(range(12)):
+    sys.exit(f"{path}: not a full run")
+  return rows
+
+
+def zstd_match(rows, data, size):
+  """The fastest level of zstd, that packs at least as small, to a tenth of a
+  percent as the table shows it."""
+  fits = [(row[1], key[2]) for key, row in rows.items()
+          if key[:2] == (data, "zstd") and round(row[0], 1) <= round(size, 1)]
+  return max(fits)[1] if fits else None
+
+
+def zstd_table(data, arm, x86):
+  out = [
+      "| Brotli | Size | zstd as small | M4 vanilla | M4 new | M4 zstd "
+      "| Xeon vanilla | Xeon new | Xeon zstd |",
+      "|---|--:|---|--:|--:|--:|--:|--:|--:|",
+  ]
+  for q in range(12):
+    size = arm[data, "brotli-new", q][0]
+    for rows in (arm, x86):
+      if rows[data, "brotli-new", q][0] != size:
+        sys.exit("zstd.txt: sizes differ between machines")
+      if rows[data, "brotli-base", q][0] != size:
+        sys.exit("zstd.txt: sizes differ from vanilla")
+    level = zstd_match(arm, data, size)
+    if level != zstd_match(x86, data, size):
+      level = None if level is None else min(level, zstd_match(x86, data, size))
+    cells = []
+    for rows in (arm, x86):
+      old = rows[data, "brotli-base", q][1]
+      new = rows[data, "brotli-new", q][1]
+      other = rows[data, "zstd", level][1] if level is not None else None
+      cells.append(speed(old))
+      if other is None:
+        cells += [f"**{speed(new)}**", "–"]
+      elif new >= other:
+        cells += [f"**{speed(new)}**", speed(other)]
+      else:
+        cells += [speed(new), f"**{speed(other)}**"]
+    match = "none" if level is None else (
+        f"level {level} ({arm[data, 'zstd', level][0]:.1f} %)")
+    out.append(f"| q{q} | {size:.1f} % | {match} | " + " | ".join(cells) + " |")
+  return "\n".join(out) + "\n"
+
+
+def zstd_unpack(arm, x86):
+  out = [
+      "| Unpacking | M4 vanilla | M4 new | M4 zstd "
+      "| Xeon vanilla | Xeon new | Xeon zstd |",
+      "|---|--:|--:|--:|--:|--:|--:|",
+  ]
+  for data, name in (("files", "The 6 files"), ("page", "The web page")):
+    cells = []
+    for rows in (arm, x86):
+      for kind in ("brotli-base", "brotli-new", "zstd"):
+        values = [row[2] for key, row in rows.items() if key[:2] == (data, kind)]
+        cells.append(f"{speed(min(values))} to {speed(max(values))}")
+    out.append(f"| {name} | " + " | ".join(cells) + " |")
+  return "\n".join(out) + "\n"
+
+
+def zstd(arm, x86):
+  return ("The 6 files, packing in MB/s:\n\n" + zstd_table("files", arm, x86)
+          + "\nThe web page, packing in MB/s:\n\n"
+          + zstd_table("page", arm, x86)
+          + "\nUnpacking in MB/s, slowest to fastest level:\n\n"
+          + zstd_unpack(arm, x86))
+
+
 def replace(text, begin, end, body):
   if text.count(begin) != 1 or text.count(end) != 1:
     sys.exit("README.md: markers not found")
@@ -169,6 +254,8 @@ def main():
   text = replace(text, WEB_BEGIN, WEB_END, web(arm_web, x86_web))
   text = replace(text, SIZE_BEGIN, SIZE_END, sizes(arm_web, x86_web))
   text = replace(text, RANGE_BEGIN, RANGE_END, spread(arm, x86))
+  text = replace(text, ZSTD_BEGIN, ZSTD_END,
+                 zstd(load_zstd("Darwin-arm64"), load_zstd("remote-x86_64")))
   text = replace(text, SUMMARY_BEGIN, SUMMARY_END, summary(arm, x86))
   text = replace(
       text, BEGIN, END,
