@@ -17,10 +17,10 @@ SUMMARY_BEGIN = "<!-- summary:begin (tests/perf/update_readme.py) -->\n"
 SUMMARY_END = "<!-- summary:end -->\n"
 # Everyday words for some of the rows.
 JOBS = [
-    (("e", 11), "Make files as small as possible (the default setting)"),
-    (("e", 5), "Balanced: fairly small, fairly quick"),
-    (("e", 1), "Be quick, size matters less"),
-    (("d", 11), "Unpack files"),
+    (("e", 11), "Level 11 (default): make files as small as possible"),
+    (("e", 5), "Level 5: balanced, fairly small and fairly quick"),
+    (("e", 1), "Level 1: be quick, size matters less"),
+    (("d", 11), "Unpack files (made with level 11)"),
 ]
 ROW = re.compile(r"^([ed]) q(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%")
 EXPECTED = [("e", q) for q in range(12)] + [("d", q) for q in (1, 5, 9, 11)]
@@ -46,16 +46,17 @@ def speed(x):
 
 
 def summary(arm, x86):
-  """The same work, that takes vanilla one minute."""
+  """The same work, that takes vanilla 100 seconds, so that
+  seconds are percents too."""
   lines = []
   for key, job in JOBS:
     lines.append(job)
-    bars = [("original", 60)]
+    bars = [("original", 100)]
     for name, rows in (("new, Mac", arm), ("new, Intel server", x86)):
       old, new, _ = rows[key]
-      bars.append((name, round(60 * old / new)))
+      bars.append((name, round(100 * old / new)))
     for name, seconds in bars:
-      lines.append(f"  {name:<18} {'█' * round(seconds / 2):<30}  {seconds} s")
+      lines.append(f"  {name:<18} {'█' * round(seconds / 2.5):<40}  {seconds:>3} s")
     lines.append("")
   return "```text\n" + "\n".join(lines[:-1]) + "\n```\n"
 

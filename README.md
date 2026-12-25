@@ -4,29 +4,30 @@ Brotli shrinks files, so that web pages load faster and data takes less space.
 This is [the original from Google](https://github.com/google/brotli), made
 faster. **The files it creates are exactly the same, you just wait less.**
 
-If a job takes the original one minute, how long does it take now?
+If a job takes the original 100 seconds, how long does it take now? Read the
+seconds as percent, too: 50 s would be 50 % of the original time.
 
 <!-- summary:begin (tests/perf/update_readme.py) -->
 ```text
-Make files as small as possible (the default setting)
-  original           ██████████████████████████████  60 s
-  new, Mac           ██████████████                  27 s
-  new, Intel server  ████████████████                31 s
+Level 11 (default): make files as small as possible
+  original           ████████████████████████████████████████  100 s
+  new, Mac           ██████████████████                         45 s
+  new, Intel server  █████████████████████                      52 s
 
-Balanced: fairly small, fairly quick
-  original           ██████████████████████████████  60 s
-  new, Mac           ████████████████████████████    56 s
-  new, Intel server  ████████████████████████████    57 s
+Level 5: balanced, fairly small and fairly quick
+  original           ████████████████████████████████████████  100 s
+  new, Mac           ██████████████████████████████████████     94 s
+  new, Intel server  ██████████████████████████████████████     96 s
 
-Be quick, size matters less
-  original           ██████████████████████████████  60 s
-  new, Mac           ██████████████████████          44 s
-  new, Intel server  ██████████████████████████      51 s
+Level 1: be quick, size matters less
+  original           ████████████████████████████████████████  100 s
+  new, Mac           █████████████████████████████              73 s
+  new, Intel server  ██████████████████████████████████         85 s
 
-Unpack files
-  original           ██████████████████████████████  60 s
-  new, Mac           ██████████████████████████      51 s
-  new, Intel server  ██████████████████████████      51 s
+Unpack files (made with level 11)
+  original           ████████████████████████████████████████  100 s
+  new, Mac           ██████████████████████████████████         85 s
+  new, Intel server  ██████████████████████████████████         85 s
 ```
 <!-- summary:end -->
 
@@ -35,8 +36,8 @@ gain much more, a few gain nothing or even get slightly slower.
 
 ## The numbers in detail
 
-Vanilla is `google/brotli` at commit `eb91887`. q0 is the quickest setting, q11
-creates the smallest files.
+Vanilla is `google/brotli` at commit `eb91887`. q0 to q11 are the
+compression levels: 0 is the quickest, 11 creates the smallest files.
 
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
 | Compression | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
