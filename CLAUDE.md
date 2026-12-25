@@ -14,12 +14,16 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
   tests/perf/verify.sh
   tests/perf/remote.sh user@host verify.sh
   tests/perf/compare.sh
+  tests/perf/web.sh
   tests/perf/remote.sh user@host compare.sh
+  tests/perf/remote.sh user@host web.sh
   tests/perf/update_readme.py
   ```
 
 - `README.md` starts with a summary for readers without technical knowledge: plain
   words, no jargon, bars instead of MB/s. The detailed tables come after it.
+- No misleading numbers: an outlier must not carry an average. Say what was left out
+  and why.
 - Never type benchmark numbers by hand. The script writes them.
 - Run the benchmarks one after another on an idle machine. Repeat a run whose
   vanilla column is far off the table in `README.md`.

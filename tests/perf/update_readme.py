@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Rewrites the summary and the benchmark tables in README.md.
 
-Uses results of the last full runs of compare.sh (on an Apple silicon Mac) and
-"remote.sh <host> compare.sh" (on x86-64 Linux).
+Uses results of the last full runs of compare.sh and web.sh, on an Apple silicon
+Mac, and on x86-64 Linux by "remote.sh <host> compare.sh" and "... web.sh".
 """
 
 import pathlib
@@ -15,6 +15,13 @@ BEGIN = "<!-- benchmark:begin (tests/perf/update_readme.py) -->\n"
 END = "<!-- benchmark:end -->\n"
 SUMMARY_BEGIN = "<!-- summary:begin (tests/perf/update_readme.py) -->\n"
 SUMMARY_END = "<!-- summary:end -->\n"
+WEB_BEGIN = "<!-- web:begin (tests/perf/update_readme.py) -->\n"
+WEB_END = "<!-- web:end -->\n"
+SIZE_BEGIN = "<!-- size:begin (tests/perf/update_readme.py) -->\n"
+SIZE_END = "<!-- size:end -->\n"
+WEB_ROW = re.compile(
+    r"^([ed]) q(\d+)\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%\s+(\d+)$")
+WEB_JOBS = [("e", 1), ("e", 5), ("e", 6), ("e", 11), ("d", 11)]
 # Everyday words for some of the rows.
 JOBS = [
     (("e", 11), "Level 11 (default): make files as small as possible"),
@@ -39,6 +46,62 @@ def load(platform):
   if sorted(rows) != sorted(EXPECTED):
     sys.exit(f"{path}: not a full run")
   return rows
+
+
+def load_web(platform):
+  """Returns {(mode, level): {size: (old, new, gain, packed size)}}."""
+  path = HERE / "bin" / platform / "web.txt"
+  text = path.read_text()
+  if "differing outputs: 0" not in text:
+    sys.exit(f"{path}: compressed output differs from vanilla")
+  rows = {}
+  for line in text.splitlines():
+    m = WEB_ROW.match(line)
+    if m:
+      rows.setdefault((m[1], int(m[2])), {})[int(m[3])] = (
+          float(m[4]), float(m[5]), float(m[6]), int(m[7]))
+  if sorted(rows) != sorted(WEB_JOBS):
+    sys.exit(f"{path}: not a full run")
+  return rows
+
+
+def web(arm, x86):
+  """Real durations for the whole page."""
+  def ms(size, rate):
+    x = size / rate / 1000
+    return f"{x:,.0f} ms" if x >= 100 else f"{x:.1f} ms"
+
+  out = [
+      "| | Size | Apple M4 original | Apple M4 new | time saved "
+      "| Xeon 6346 original | Xeon 6346 new | time saved |",
+      "|---|--:|--:|--:|--:|--:|--:|--:|",
+  ]
+  for key in WEB_JOBS:
+    size = max(arm[key])
+    name = f"Pack, level {key[1]}" if key[0] == "e" else "Unpack (level 11)"
+    result = arm[key][size][3] if key[0] == "e" else size
+    cells = [name, f"{result / 1000:,.0f} KB"]
+    for rows in (arm, x86):
+      old, new, _, _ = rows[key][size]
+      cells += [ms(size, old), ms(size, new), f"**{100 - 100 * old / new:.0f} %**"]
+    out.append("| " + " | ".join(cells) + " |")
+  return "\n".join(out) + "\n"
+
+
+def sizes(arm, x86):
+  jobs = [("e", 1), ("e", 5), ("e", 11), ("d", 11)]
+  names = ["level 1", "level 5", "level 11", "unpack"]
+  out = [
+      "| Size | " + " | ".join(
+          f"{cpu} {n}" for cpu in ("M4", "Xeon") for n in names) + " |",
+      "|--:|" + "--:|" * 8,
+  ]
+  for size in sorted(arm["e", 1]):
+    whole = size == max(arm["e", 1])
+    label = f"{size / 1024:,.0f} KiB" + (" (all)" if whole else "")
+    cells = [f"{rows[job][size][2]:+.0f} %" for rows in (arm, x86) for job in jobs]
+    out.append(f"| {label} | " + " | ".join(cells) + " |")
+  return "\n".join(out) + "\n"
 
 
 def speed(x):
@@ -90,7 +153,11 @@ def table(mode, title, arm, x86):
 def main():
   arm = load("Darwin-arm64")
   x86 = load("remote-x86_64")
+  arm_web = load_web("Darwin-arm64")
+  x86_web = load_web("remote-x86_64")
   text = README.read_text()
+  text = replace(text, WEB_BEGIN, WEB_END, web(arm_web, x86_web))
+  text = replace(text, SIZE_BEGIN, SIZE_END, sizes(arm_web, x86_web))
   text = replace(text, SUMMARY_BEGIN, SUMMARY_END, summary(arm, x86))
   text = replace(
       text, BEGIN, END,
