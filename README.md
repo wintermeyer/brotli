@@ -85,7 +85,7 @@ MB/s of uncompressed data on one thread, higher is better. Geometric mean over
 7 files of 55 KB to 3 MB, window size 22, best of 6 interleaved runs. Gains depend
 on the data: single files range from about -10 % to +195 %. An eighth file,
 `compressed_repeated`, is left out of the averages. It is artificial and gains
-several times as much, which would lift the level 11 average by over 20 points.
+several times as much, which would lift the level 11 average by about 20 points.
 
 * **Apple M4** (arm64, 10 cores: 4 performance, 6 efficiency), macOS, Apple clang
 * **Intel Xeon Gold 6346 @ 3.10 GHz** (x86-64, 16 cores, up to 3.6 GHz), Debian
