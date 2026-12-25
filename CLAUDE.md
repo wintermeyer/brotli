@@ -11,19 +11,20 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
   code. Renew it after every change under `c/` that can affect speed:
 
   ```
-  tests/perf/verify.sh && tests/perf/x86.sh verify.sh
+  tests/perf/verify.sh
+  tests/perf/remote.sh user@host verify.sh
   tests/perf/compare.sh
-  tests/perf/x86.sh compare.sh
+  tests/perf/remote.sh user@host compare.sh
   tests/perf/update_readme.py
   ```
 
 - Never type benchmark numbers by hand. The script writes them.
 - Run the benchmarks one after another on an idle machine. Repeat a run whose
   vanilla column is far off the table in `README.md`.
-- `x86.sh` needs a started service: `container system start`. Stop it afterwards
-  if it was not running before.
-- Keep the note that x86-64 numbers come from Rosetta until they are measured
-  on real hardware.
+- x86-64 numbers come from real hardware. Take a machine with low load, and name
+  its CPU in `README.md`, never its host name. Ask for the host if unknown.
+- `tests/perf/x86.sh` (Rosetta) is for quick checks only. It needs
+  `container system start`; stop the service afterwards if it was not running.
 
 ## Rules for the C code
 

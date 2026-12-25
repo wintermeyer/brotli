@@ -7,33 +7,32 @@ test, so files are neither bigger nor smaller. You only wait less.
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
 | Compression | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
-| q0 | 751 | 993 | **+32 %** | 641 | 814 | **+27 %** |
-| q1 | 470 | 645 | **+37 %** | 421 | 558 | **+33 %** |
-| q2 | 288 | 338 | **+17 %** | 259 | 295 | **+14 %** |
-| q3 | 266 | 317 | **+19 %** | 222 | 241 | **+9 %** |
-| q4 | 195 | 224 | **+15 %** | 154 | 171 | **+11 %** |
-| q5 | 116 | 124 | **+7 %** | 99.5 | 103 | **+4 %** |
-| q6 | 104 | 111 | **+7 %** | 90.5 | 93.4 | **+3 %** |
-| q7 | 87.4 | 97.4 | **+11 %** | 72.0 | 74.8 | **+4 %** |
-| q8 | 78.4 | 89.8 | **+15 %** | 65.4 | 66.1 | **+1 %** |
-| q9 | 60.1 | 71.1 | **+18 %** | 27.7 | 27.9 | **+1 %** |
-| q10 | 2.59 | 4.57 | **+77 %** | 2.14 | 3.35 | **+57 %** |
-| q11 | 1.04 | 2.29 | **+120 %** | 0.92 | 1.64 | **+78 %** |
+| q0 | 751 | 993 | **+32 %** | 443 | 531 | **+20 %** |
+| q1 | 470 | 645 | **+37 %** | 319 | 376 | **+18 %** |
+| q2 | 288 | 338 | **+17 %** | 169 | 180 | **+7 %** |
+| q3 | 266 | 317 | **+19 %** | 143 | 152 | **+6 %** |
+| q4 | 195 | 224 | **+15 %** | 93.9 | 101 | **+8 %** |
+| q5 | 116 | 124 | **+7 %** | 61.4 | 64.2 | **+4 %** |
+| q6 | 104 | 111 | **+7 %** | 53.5 | 55.4 | **+4 %** |
+| q7 | 87.4 | 97.4 | **+11 %** | 37.1 | 40.3 | **+8 %** |
+| q8 | 78.4 | 89.8 | **+15 %** | 39.8 | 44.6 | **+12 %** |
+| q9 | 60.1 | 71.1 | **+18 %** | 18.9 | 21.5 | **+14 %** |
+| q10 | 2.59 | 4.57 | **+77 %** | 1.62 | 2.48 | **+53 %** |
+| q11 | 1.04 | 2.29 | **+120 %** | 0.66 | 1.26 | **+91 %** |
 
 | Decompression of | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
-| q1 | 556 | 669 | **+20 %** | 557 | 610 | **+10 %** |
-| q5 | 669 | 811 | **+21 %** | 709 | 784 | **+11 %** |
-| q9 | 703 | 852 | **+21 %** | 736 | 826 | **+12 %** |
-| q11 | 608 | 717 | **+18 %** | 587 | 703 | **+20 %** |
+| q1 | 556 | 669 | **+20 %** | 393 | 410 | **+4 %** |
+| q5 | 669 | 811 | **+21 %** | 460 | 529 | **+15 %** |
+| q9 | 703 | 852 | **+21 %** | 480 | 552 | **+15 %** |
+| q11 | 608 | 717 | **+18 %** | 407 | 480 | **+18 %** |
 <!-- benchmark:end -->
 
 MB/s of uncompressed data on one thread, higher is better. Geometric mean over
-8 files, window size 22, best of 3 interleaved runs. arm64 is an Apple M4
-(Apple clang). **x86-64 is the same M4 running Linux code (GCC 14) through
-Rosetta**, not a real Intel or AMD CPU: it shows that the changes work there,
-actual numbers will differ. Gains depend on the data, single files range from
-about -8 % to several times faster.
+8 files, window size 22, best of 3 interleaved runs. arm64 is an Apple M4 (Apple
+clang), x86-64 an Intel Xeon Gold 6346 (Linux, GCC 14). Gains depend on the
+data: single files range from about -11 % to several times faster. Output was
+also checked on an AMD EPYC 9254.
 
 What changed: a fast path in the decoder, SIMD (NEON and SSE2) for the expensive
 searches of q10 and q11, and fewer memory writes when storing bits in q0 to q4.

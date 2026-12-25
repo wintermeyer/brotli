@@ -16,5 +16,7 @@ everything generated goes to `tests/perf/bin`, which git ignores.
 
 * `x86.sh compare.sh` or `x86.sh verify.sh` does the same as x86-64 Linux on a
   Mac with Apple silicon. Speed under Rosetta is only an indication.
+* `remote.sh user@host compare.sh` or `remote.sh user@host verify.sh` does it on
+  a real Linux machine over ssh, pinned to an idle core, and cleans up.
 * `update_readme.py` writes the results of the last full `compare.sh` and
-  `x86.sh compare.sh` to the table on top of the main `README.md`.
+  `remote.sh user@host compare.sh` to the table on top of the main `README.md`.

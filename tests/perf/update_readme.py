@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Rewrites the benchmark table in README.md.
 
-Uses results of the last full runs of compare.sh and "x86.sh compare.sh".
+Uses results of the last full runs of compare.sh (on an Apple silicon Mac) and
+"remote.sh <host> compare.sh" (on x86-64 Linux).
 """
 
 import pathlib
@@ -53,7 +54,7 @@ def table(mode, title, arm, x86):
 
 def main():
   arm = load("Darwin-arm64")
-  x86 = load("Linux-x86_64")
+  x86 = load("remote-x86_64")
   block = (
       BEGIN
       + table("e", "Compression", arm, x86) + "\n"
