@@ -8,11 +8,15 @@ everything generated goes to `tests/perf/bin`, which git ignores.
     tests/perf/verify.sh    # behaviour before / after
 
 * `compare.sh` reports thread time, best of 6 interleaved runs, and fails if
-  compressed output differs. Run it on an idle machine; differences of a few
+  compressed output differs. `bench.c` hands the library memory it used before,
+  as a server does that keeps its buffers. Otherwise the operating system
+  clearing fresh memory takes up to half of the time on Linux, the same for
+  both builds, and how much depends on the order of the files. Run it on an idle machine; differences of a few
   percent on a single file are noise. `QE="5 9" M=e` limits the scope.
 * `verify.sh` compares digests of output and error behaviour across builds
   (baseline, new, portable, 32-bit code path, ASan + UBSan), including corrupted
-  streams, and checks the SIMD kernels against their C references.
+  streams, and checks the SIMD kernels against their C references and the rewritten
+  Huffman set-up against the one of the baseline.
 
 * `web.sh` measures the home page of The New York Times, whole and cut to smaller
   sizes. It downloads the page from the Internet Archive once and checks its hash;

@@ -19,6 +19,8 @@ WEB_BEGIN = "<!-- web:begin (tests/perf/update_readme.py) -->\n"
 WEB_END = "<!-- web:end -->\n"
 SIZE_BEGIN = "<!-- size:begin (tests/perf/update_readme.py) -->\n"
 SIZE_END = "<!-- size:end -->\n"
+RANGE_BEGIN = "<!-- range:begin (tests/perf/update_readme.py) -->\n"
+RANGE_END = "<!-- range:end -->\n"
 WEB_ROW = re.compile(
     r"^([ed]) q(\d+)\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%\s+(\d+)$")
 WEB_JOBS = [("e", 1), ("e", 5), ("e", 6), ("e", 11), ("d", 11)]
@@ -29,7 +31,8 @@ JOBS = [
     (("e", 1), "Level 1: be quick, size matters less"),
     (("d", 11), "Unpack files (made with level 11)"),
 ]
-ROW = re.compile(r"^([ed]) q(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%")
+ROW = re.compile(r"^([ed]) q(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%"
+                 r"\s+([+-][\d.]+)% \.\. ([+-][\d.]+)%")
 EXPECTED = [("e", q) for q in range(12)] + [("d", q) for q in (1, 5, 9, 11)]
 
 
@@ -42,7 +45,7 @@ def load(platform):
   for line in text.splitlines():
     m = ROW.match(line)
     if m:
-      rows[m[1], int(m[2])] = (float(m[3]), float(m[4]), float(m[5]))
+      rows[m[1], int(m[2])] = tuple(float(m[i]) for i in range(3, 8))
   if sorted(rows) != sorted(EXPECTED):
     sys.exit(f"{path}: not a full run")
   return rows
@@ -119,12 +122,19 @@ def summary(arm, x86):
         ("new, Mac (Apple M4)", arm),
         ("new, server (Intel Xeon Gold 6346)", x86),
     ):
-      old, new, _ = rows[key]
+      old, new = rows[key][:2]
       bars.append((name, round(100 * old / new)))
     for name, seconds in bars:
       lines.append(f"  {name:<34} {'█' * round(seconds / 4):<25}  {seconds:>3} s")
     lines.append("")
   return "```text\n" + "\n".join(lines[:-1]) + "\n```\n"
+
+
+def spread(arm, x86):
+  """The least and the greatest gain of a single file."""
+  low = min(row[3] for rows in (arm, x86) for row in rows.values())
+  high = max(row[4] for rows in (arm, x86) for row in rows.values())
+  return f"single files range from {low:+.0f} % to {high:+.0f} %.\n"
 
 
 def replace(text, begin, end, body):
@@ -144,7 +154,7 @@ def table(mode, title, arm, x86):
     if key[0] == mode:
       cells = [
           f"{speed(old)} | {speed(new)} | **{gain:+.0f} %**"
-          for old, new, gain in (arm[key], x86[key])
+          for old, new, gain, _, _ in (arm[key], x86[key])
       ]
       out.append(f"| q{key[1]} | " + " | ".join(cells) + " |")
   return "\n".join(out) + "\n"
@@ -158,6 +168,7 @@ def main():
   text = README.read_text()
   text = replace(text, WEB_BEGIN, WEB_END, web(arm_web, x86_web))
   text = replace(text, SIZE_BEGIN, SIZE_END, sizes(arm_web, x86_web))
+  text = replace(text, RANGE_BEGIN, RANGE_END, spread(arm, x86))
   text = replace(text, SUMMARY_BEGIN, SUMMARY_END, summary(arm, x86))
   text = replace(
       text, BEGIN, END,

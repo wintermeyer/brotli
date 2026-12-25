@@ -468,21 +468,19 @@ void BrotliBuildAndStoreHuffmanTreeFast(HuffmanTree* tree,
         *node++ = sentinel;
 
         for (k = n - 1; k > 0; --k) {
-          int left, right;
-          if (tree[i].total_count_ <= tree[j].total_count_) {
-            left = i;
-            ++i;
-          } else {
-            left = j;
-            ++j;
-          }
-          if (tree[i].total_count_ <= tree[j].total_count_) {
-            right = i;
-            ++i;
-          } else {
-            right = j;
-            ++j;
-          }
+          /* Which of the two is next is a coin flip, so select, do not
+             branch. */
+          const int left_is_leaf =
+              tree[i].total_count_ <= tree[j].total_count_ ? 1 : 0;
+          const int left = left_is_leaf ? i : j;
+          int right_is_leaf;
+          int right;
+          i += left_is_leaf;
+          j += 1 - left_is_leaf;
+          right_is_leaf = tree[i].total_count_ <= tree[j].total_count_ ? 1 : 0;
+          right = right_is_leaf ? i : j;
+          i += right_is_leaf;
+          j += 1 - right_is_leaf;
           /* The sentinel node becomes the parent node. */
           node[-1].total_count_ =
               tree[left].total_count_ + tree[right].total_count_;
@@ -491,7 +489,7 @@ void BrotliBuildAndStoreHuffmanTreeFast(HuffmanTree* tree,
           /* Add back the last sentinel node. */
           *node++ = sentinel;
         }
-        if (BrotliSetDepth(2 * n - 1, tree, depth, 14)) {
+        if (BrotliSetDepthOfSortedTree(tree, (size_t)n, depth, 14)) {
           /* We need to pack the Huffman tree in 14 bits. If this was not
              successful, add fake entities to the lowest values and retry. */
           break;

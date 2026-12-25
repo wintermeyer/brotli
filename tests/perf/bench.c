@@ -3,7 +3,13 @@
    compressed size and hash of the compressed data. Every result is verified by
    a roundtrip. On macOS CYC=1 derives the time from CPU cycles (at 4.4 GHz),
    which is less noisy; use it for ratios only.
-   Decoder input is cached next to the file, as <file>.q<quality>.br */
+   Decoder input is cached next to the file, as <file>.q<quality>.br
+
+   Memory is reused between the runs, the way a server that keeps its buffers
+   does it. With plain malloc the operating system hands out fresh memory again
+   and again, and filling it with zeros takes up to half of the time. How often
+   that happens depends on the allocator and on the order of the files, not on
+   the library. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +40,78 @@ static uint64_t H(const uint8_t* p, size_t n) {
   for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
   return h;
 }
+/* Blocks are never returned to the system; a free one that fits is reused. */
+#define POOL_SIZE 256
+static struct {
+  void* ptr;
+  size_t size;
+  int used;
+} pool[POOL_SIZE];
+static int pool_count;
+static void* pool_alloc(void* opaque, size_t n) {
+  int best = -1;
+  (void)opaque;
+  for (int i = 0; i < pool_count; i++) {
+    if (!pool[i].used && pool[i].size >= n &&
+        (best < 0 || pool[i].size < pool[best].size)) {
+      best = i;
+    }
+  }
+  if (best < 0) {
+    if (pool_count == POOL_SIZE) return malloc(n);
+    best = pool_count++;
+    pool[best].ptr = malloc(n);
+    pool[best].size = n;
+  }
+  pool[best].used = 1;
+  return pool[best].ptr;
+}
+static void pool_free(void* opaque, void* p) {
+  (void)opaque;
+  if (!p) return;
+  for (int i = 0; i < pool_count; i++) {
+    if (pool[i].ptr == p) {
+      pool[i].used = 0;
+      return;
+    }
+  }
+  free(p);
+}
+static void pool_reset(void) {
+  for (int i = 0; i < pool_count; i++) free(pool[i].ptr);
+  pool_count = 0;
+}
+/* Same as BrotliEncoderCompress, except for the allocator. */
+static int compress(int q, int w, size_t n, const uint8_t* in, size_t* on,
+                    uint8_t* out) {
+  BrotliEncoderState* s = BrotliEncoderCreateInstance(pool_alloc, pool_free, 0);
+  size_t available_in = n, available_out = *on, total_out = 0;
+  int ok;
+  if (!s) return 0;
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_QUALITY, (uint32_t)q);
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_LGWIN, (uint32_t)w);
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_MODE, BROTLI_MODE_GENERIC);
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_SIZE_HINT, (uint32_t)n);
+  ok = BrotliEncoderCompressStream(s, BROTLI_OPERATION_FINISH, &available_in,
+                                   &in, &available_out, &out, &total_out) &&
+       BrotliEncoderIsFinished(s);
+  BrotliEncoderDestroyInstance(s);
+  *on = total_out;
+  return ok;
+}
+/* Same as BrotliDecoderDecompress, except for the allocator. */
+static int decompress(size_t n, const uint8_t* in, size_t* on, uint8_t* out) {
+  BrotliDecoderState* s = BrotliDecoderCreateInstance(pool_alloc, pool_free, 0);
+  size_t available_in = n, available_out = *on, total_out = 0;
+  int ok;
+  if (!s) return 0;
+  ok = BrotliDecoderDecompressStream(s, &available_in, &in, &available_out,
+                                     &out, &total_out) ==
+       BROTLI_DECODER_RESULT_SUCCESS;
+  BrotliDecoderDestroyInstance(s);
+  *on = total_out;
+  return ok;
+}
 int main(int c, char** v) {
 #if defined(__APPLE__)
   pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
@@ -60,7 +138,7 @@ int main(int c, char** v) {
     size_t cap = BrotliEncoderMaxCompressedSize(n) + 1024;
     uint8_t *out = malloc(cap), *back = malloc(n + 1);
     size_t on = cap, bn;
-    double best = 1e9, t0 = now(), t, d;
+    double best = 1e9, t0, t, d;
     char cn[512];
     snprintf(cn, 512, "%s.q%d.br", v[k], q);
     if (dec) {
@@ -69,7 +147,7 @@ int main(int c, char** v) {
         on = fread(out, 1, cap, g);
         fclose(g);
       } else {
-        if (!BrotliEncoderCompress(q, w, 0, n, in, &on, out)) return 2;
+        if (!compress(q, w, n, in, &on, out)) return 2;
         g = fopen(cn, "wb");
         fwrite(out, 1, on, g);
         fclose(g);
@@ -77,22 +155,31 @@ int main(int c, char** v) {
     }
     int reps = n < 200000 ? (int)(400000 / (n + 1)) + 1 : 1;
     if (!dec && q > 9) reps = 1;
+    /* Fill the pool. Not for the slow qualities: they would take twice as long,
+       and fresh memory costs them less than 1 %. */
+    if (dec) {
+      bn = n;
+      if (!decompress(on, out, &bn, back)) return 3;
+    } else if (q <= 9) {
+      on = cap;
+      if (!compress(q, w, n, in, &on, out)) return 2;
+    }
+    t0 = now();
     do {
       t = now();
       for (int r = 0; r < reps; r++)
         if (dec) {
           bn = n;
-          if (BrotliDecoderDecompress(on, out, &bn, back) != 1) return 3;
+          if (!decompress(on, out, &bn, back)) return 3;
         } else {
           on = cap;
-          if (!BrotliEncoderCompress(q, w, 0, n, in, &on, out)) return 2;
+          if (!compress(q, w, n, in, &on, out)) return 2;
         }
       d = (now() - t) / reps;
       if (d < best) best = d;
     } while (now() - t0 < secs);
     bn = n;
-    if (BrotliDecoderDecompress(on, out, &bn, back) != 1 || bn != n ||
-        memcmp(in, back, n)) {
+    if (!decompress(on, out, &bn, back) || bn != n || memcmp(in, back, n)) {
       puts("MISMATCH");
       return 4;
     }
@@ -103,5 +190,6 @@ int main(int c, char** v) {
     free(in);
     free(out);
     free(back);
+    pool_reset();
   }
 }

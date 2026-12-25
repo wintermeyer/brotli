@@ -12,21 +12,21 @@ seconds as percent, too: 50 s would be 50 % of the original time.
 Level 11 (default): make files as small as possible
   original                           █████████████████████████  100 s
   new, Mac (Apple M4)                ████████████                50 s
-  new, server (Intel Xeon Gold 6346) ██████████████              58 s
+  new, server (Intel Xeon Gold 6346) ██████████████              56 s
 
 Level 5: balanced, fairly small and fairly quick
   original                           █████████████████████████  100 s
-  new, Mac (Apple M4)                ████████████████████████    98 s
-  new, server (Intel Xeon Gold 6346) ████████████████████████    98 s
+  new, Mac (Apple M4)                ████████████████████████    96 s
+  new, server (Intel Xeon Gold 6346) ████████████████████████    97 s
 
 Level 1: be quick, size matters less
   original                           █████████████████████████  100 s
   new, Mac (Apple M4)                ████████████████████        78 s
-  new, server (Intel Xeon Gold 6346) ██████████████████████      90 s
+  new, server (Intel Xeon Gold 6346) ██████████████████████      89 s
 
 Unpack files (made with level 11)
   original                           █████████████████████████  100 s
-  new, Mac (Apple M4)                █████████████████████       83 s
+  new, Mac (Apple M4)                ████████████████████        82 s
   new, server (Intel Xeon Gold 6346) █████████████████████       83 s
 ```
 <!-- summary:end -->
@@ -41,11 +41,11 @@ The page has 1,444 KB (just the HTML, no pictures).
 <!-- web:begin (tests/perf/update_readme.py) -->
 | | Size | Apple M4 original | Apple M4 new | time saved | Xeon 6346 original | Xeon 6346 new | time saved |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| Pack, level 1 | 205 KB | 1.5 ms | 1.3 ms | **17 %** | 2.4 ms | 2.3 ms | **5 %** |
-| Pack, level 5 | 154 KB | 8.0 ms | 7.4 ms | **7 %** | 15.7 ms | 15.1 ms | **4 %** |
-| Pack, level 6 | 152 KB | 8.6 ms | 8.0 ms | **6 %** | 18.4 ms | 17.7 ms | **4 %** |
-| Pack, level 11 | 136 KB | 1,069 ms | 543 ms | **49 %** | 1,586 ms | 820 ms | **48 %** |
-| Unpack (level 11) | 1,444 KB | 1.2 ms | 0.9 ms | **24 %** | 1.8 ms | 1.4 ms | **18 %** |
+| Pack, level 1 | 205 KB | 1.5 ms | 1.2 ms | **19 %** | 2.4 ms | 2.3 ms | **6 %** |
+| Pack, level 5 | 154 KB | 7.7 ms | 7.0 ms | **9 %** | 16.1 ms | 15.2 ms | **5 %** |
+| Pack, level 6 | 152 KB | 8.3 ms | 7.6 ms | **8 %** | 17.2 ms | 16.3 ms | **5 %** |
+| Pack, level 11 | 136 KB | 1,031 ms | 440 ms | **57 %** | 1,604 ms | 793 ms | **51 %** |
+| Unpack (level 11) | 1,444 KB | 1.1 ms | 0.8 ms | **26 %** | 1.8 ms | 1.5 ms | **18 %** |
 <!-- web:end -->
 
 This is the page of 25 November 2026, the latest usable
@@ -60,32 +60,38 @@ compression levels: 0 is the quickest, 11 creates the smallest files.
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
 | Compression | Apple M4 vanilla | Apple M4 this repo | gain | Xeon 6346 vanilla | Xeon 6346 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
-| q0 | 682 | 816 | **+20 %** | 381 | 422 | **+11 %** |
-| q1 | 400 | 514 | **+28 %** | 271 | 301 | **+11 %** |
-| q2 | 239 | 270 | **+13 %** | 139 | 143 | **+3 %** |
-| q3 | 220 | 254 | **+16 %** | 116 | 119 | **+3 %** |
-| q4 | 165 | 184 | **+12 %** | 79.2 | 83.3 | **+5 %** |
-| q5 | 93.6 | 96.0 | **+3 %** | 50.6 | 51.4 | **+2 %** |
-| q6 | 81.0 | 82.6 | **+2 %** | 43.6 | 44.4 | **+2 %** |
-| q7 | 65.8 | 69.8 | **+6 %** | 32.4 | 35.8 | **+10 %** |
-| q8 | 59.6 | 67.5 | **+13 %** | 30.9 | 34.4 | **+12 %** |
-| q9 | 45.4 | 51.2 | **+13 %** | 17.6 | 20.0 | **+14 %** |
-| q10 | 2.49 | 3.73 | **+50 %** | 1.54 | 2.21 | **+44 %** |
-| q11 | 0.97 | 1.95 | **+100 %** | 0.63 | 1.09 | **+74 %** |
+| q0 | 715 | 849 | **+19 %** | 384 | 424 | **+10 %** |
+| q1 | 421 | 542 | **+29 %** | 277 | 311 | **+12 %** |
+| q2 | 248 | 278 | **+12 %** | 138 | 144 | **+4 %** |
+| q3 | 228 | 265 | **+16 %** | 116 | 120 | **+4 %** |
+| q4 | 172 | 191 | **+11 %** | 82.4 | 87.2 | **+6 %** |
+| q5 | 97.3 | 101 | **+4 %** | 51.4 | 52.8 | **+3 %** |
+| q6 | 84.8 | 87.8 | **+4 %** | 45.3 | 46.4 | **+2 %** |
+| q7 | 69.2 | 74.5 | **+8 %** | 35.4 | 38.9 | **+10 %** |
+| q8 | 60.6 | 67.8 | **+12 %** | 31.1 | 35.0 | **+12 %** |
+| q9 | 45.6 | 52.1 | **+14 %** | 23.4 | 27.0 | **+16 %** |
+| q10 | 2.47 | 4.02 | **+63 %** | 1.52 | 2.20 | **+45 %** |
+| q11 | 1.01 | 2.01 | **+100 %** | 0.62 | 1.10 | **+76 %** |
 
 | Decompression of | Apple M4 vanilla | Apple M4 this repo | gain | Xeon 6346 vanilla | Xeon 6346 this repo | gain |
 |---|--:|--:|--:|--:|--:|--:|
-| q1 | 537 | 650 | **+21 %** | 359 | 367 | **+2 %** |
-| q5 | 616 | 760 | **+23 %** | 419 | 492 | **+18 %** |
-| q9 | 648 | 803 | **+24 %** | 440 | 518 | **+18 %** |
-| q11 | 546 | 658 | **+20 %** | 364 | 441 | **+21 %** |
+| q1 | 545 | 677 | **+24 %** | 360 | 415 | **+15 %** |
+| q5 | 624 | 788 | **+26 %** | 419 | 492 | **+18 %** |
+| q9 | 660 | 825 | **+25 %** | 441 | 519 | **+18 %** |
+| q11 | 562 | 689 | **+23 %** | 364 | 440 | **+21 %** |
 <!-- benchmark:end -->
 
 MB/s of uncompressed data on one thread, higher is better. Geometric mean over
-7 files of 55 KB to 3 MB, window size 22, best of 6 interleaved runs. Gains depend
-on the data: single files range from about -10 % to +195 %. An eighth file,
+7 files of 55 KB to 3 MB, window size 22, best of 6 interleaved runs. Memory is
+reused between runs, as in a server that keeps its buffers: the time the
+operating system takes to clear fresh memory is not counted. An eighth file,
 `compressed_repeated`, is left out of the averages. It is artificial and gains
 several times as much, which would lift the level 11 average by about 20 points.
+Gains depend on the data:
+
+<!-- range:begin (tests/perf/update_readme.py) -->
+single files range from -1 % to +199 %.
+<!-- range:end -->
 
 * **Apple M4** (arm64, 10 cores: 4 performance, 6 efficiency), macOS, Apple clang
 * **Intel Xeon Gold 6346 @ 3.10 GHz** (x86-64, 16 cores, up to 3.6 GHz), Debian
@@ -95,7 +101,8 @@ Compressed output was byte-identical to vanilla in every test, also on an AMD
 EPYC 9254.
 
 What changed: a fast path in the decoder, SIMD (NEON and SSE2) for the expensive
-searches of q10 and q11, and fewer memory writes when storing bits in q0 to q4.
+searches of q10 and q11, fewer memory writes when storing bits in q0 to q4, and
+a cheaper set-up of the Huffman codes, which shows on small inputs.
 To reproduce the numbers see [tests/perf](tests/perf/README.md).
 
 ### Does the size matter?
@@ -107,13 +114,13 @@ when unpacking. They never got slower here.
 <!-- size:begin (tests/perf/update_readme.py) -->
 | Size | M4 level 1 | M4 level 5 | M4 level 11 | M4 unpack | Xeon level 1 | Xeon level 5 | Xeon level 11 | Xeon unpack |
 |--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| 1 KiB | +18 % | +6 % | +108 % | +9 % | +11 % | +5 % | +46 % | +6 % |
-| 4 KiB | +25 % | +3 % | +98 % | +29 % | +20 % | +3 % | +55 % | +9 % |
-| 16 KiB | +32 % | +6 % | +68 % | +26 % | +20 % | +1 % | +53 % | +14 % |
-| 64 KiB | +36 % | +1 % | +73 % | +26 % | +10 % | +1 % | +67 % | +40 % |
-| 256 KiB | +31 % | +2 % | +105 % | +30 % | +2 % | +1 % | +85 % | +20 % |
-| 1,024 KiB | +20 % | +9 % | +98 % | +38 % | +5 % | +5 % | +91 % | +23 % |
-| 1,410 KiB (all) | +20 % | +8 % | +97 % | +31 % | +5 % | +4 % | +93 % | +22 % |
+| 1 KiB | +25 % | +18 % | +112 % | +7 % | +5 % | +7 % | +47 % | +9 % |
+| 4 KiB | +33 % | +10 % | +106 % | +20 % | +16 % | +3 % | +56 % | +10 % |
+| 16 KiB | +33 % | +6 % | +73 % | +10 % | +27 % | +4 % | +54 % | +15 % |
+| 64 KiB | +36 % | +11 % | +95 % | +10 % | +16 % | +2 % | +73 % | +39 % |
+| 256 KiB | +34 % | +3 % | +118 % | +33 % | +4 % | +2 % | +90 % | +21 % |
+| 1,024 KiB | +28 % | +11 % | +130 % | +29 % | +6 % | +6 % | +97 % | +23 % |
+| 1,410 KiB (all) | +23 % | +10 % | +134 % | +35 % | +6 % | +6 % | +102 % | +22 % |
 <!-- size:end -->
 
 ---

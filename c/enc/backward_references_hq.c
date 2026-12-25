@@ -508,6 +508,35 @@ static size_t ComputeMinimumCopyLength(const float start_cost,
       next_len_offset += next_len_bucket;
       next_len_bucket *= 2;
     }
+#if BROTLI_HQ_NEON || BROTLI_HQ_SSE2
+    /* Inside of a long match the scan is long as well: test 4 nodes at once,
+       as long as they are in the same bucket. */
+    while (len >= 10 && next_len_offset - len >= 4 &&
+           pos + len + 3 <= num_bytes) {
+      const float* n = (const float*)(const void*)&nodes[pos + len];
+#if BROTLI_HQ_NEON
+      const float32x4_t cost = vuzp2q_f32(
+          vuzp2q_f32(vld1q_f32(n), vld1q_f32(n + 4)),
+          vuzp2q_f32(vld1q_f32(n + 8), vld1q_f32(n + 12)));
+      const uint64_t above = ~vget_lane_u64(vreinterpret_u64_u16(
+          vmovn_u32(vcleq_f32(cost, vdupq_n_f32(min_cost)))), 0);
+      if (above != 0) return len + ((size_t)BROTLI_TZCNT64(above) >> 4);
+#else
+      const __m128 cost = _mm_movehl_ps(
+          _mm_unpackhi_ps(_mm_loadu_ps(n + 8), _mm_loadu_ps(n + 12)),
+          _mm_unpackhi_ps(_mm_loadu_ps(n), _mm_loadu_ps(n + 4)));
+      const uint32_t above = 0xFu & ~(uint32_t)_mm_movemask_ps(
+          _mm_cmple_ps(cost, _mm_set1_ps(min_cost)));
+      if (above != 0) return len + (size_t)BROTLI_TZCNT64(above);
+#endif
+      len += 4;
+      if (len == next_len_offset) {
+        min_cost += 1.0f;
+        next_len_offset += next_len_bucket;
+        next_len_bucket *= 2;
+      }
+    }
+#endif
   }
   return len;
 }

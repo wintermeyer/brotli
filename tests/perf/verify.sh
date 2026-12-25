@@ -12,9 +12,18 @@ make_corpus
 cd "$OUT/corpus"
 
 OBJ=$(ls "$OUT"/obj-new/*.o | grep -v enc-block_splitter.c.o)
+# Functions of the baseline that were rewritten, under other names.
+RENAME=""
+for f in BrotliSetDepth BrotliCreateHuffmanTree BrotliOptimizeHuffmanCountsForRle \
+    BrotliWriteHuffmanTree BrotliConvertBitDepthsToSymbols kBrotliShellGaps; do
+  RENAME="$RENAME -D$f=Base$f"
+done
 # shellcheck disable=SC2086
-"$CC" -O2 -I"$ROOT/c/include" -I"$ROOT/c" "$HERE/kernels.c" $OBJ -lm \
-    -o "$OUT/kernels"
+"$CC" -O2 $RENAME -I"$OUT/src-base/c/include" -I"$OUT/src-base/c" \
+    -c "$OUT/src-base/c/enc/entropy_encode.c" -o "$OUT/base-entropy_encode.o"
+# shellcheck disable=SC2086
+"$CC" -O2 -I"$ROOT/c/include" -I"$ROOT/c" "$HERE/kernels.c" $OBJ \
+    "$OUT/base-entropy_encode.o" -lm -o "$OUT/kernels"
 "$OUT/kernels"
 
 FILES="lcet10.txt mapsdatazrh exe csource Decode.java"
