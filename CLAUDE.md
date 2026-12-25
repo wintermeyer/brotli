@@ -7,7 +7,7 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
 
 - Update `README.md` in the same commit as the change that outdates it. Do it
   automatically, without being asked.
-- The benchmark on top of `README.md` always shows vanilla against the current
+- The benchmark in `README.md` always shows vanilla against the current
   code. Renew it after every change under `c/` that can affect speed:
 
   ```
@@ -18,6 +18,8 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
   tests/perf/update_readme.py
   ```
 
+- `README.md` starts with a summary for readers without technical knowledge: plain
+  words, no jargon, bars instead of MB/s. The detailed tables come after it.
 - Never type benchmark numbers by hand. The script writes them.
 - Run the benchmarks one after another on an idle machine. Repeat a run whose
   vanilla column is far off the table in `README.md`.

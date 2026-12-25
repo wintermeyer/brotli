@@ -19,4 +19,4 @@ everything generated goes to `tests/perf/bin`, which git ignores.
 * `remote.sh user@host compare.sh` or `remote.sh user@host verify.sh` does it on
   a real Linux machine over ssh, pinned to an idle core, and cleans up.
 * `update_readme.py` writes the results of the last full `compare.sh` and
-  `remote.sh user@host compare.sh` to the table on top of the main `README.md`.
+  `remote.sh user@host compare.sh` to the summary and the tables of the main `README.md`.

@@ -1,8 +1,42 @@
 # Brotli, faster
 
-This is [google/brotli](https://github.com/google/brotli) (commit `eb91887`)
-with faster C code. The compressed output is byte-identical to vanilla in every
-test, so files are neither bigger nor smaller. You only wait less.
+Brotli shrinks files, so that web pages load faster and data takes less space.
+This is [the original from Google](https://github.com/google/brotli), made
+faster. **The files it creates are exactly the same, you just wait less.**
+
+If a job takes the original one minute, how long does it take now?
+
+<!-- summary:begin (tests/perf/update_readme.py) -->
+```text
+Make files as small as possible (the default setting)
+  original           ██████████████████████████████  60 s
+  new, Mac           ██████████████                  27 s
+  new, Intel server  ████████████████                31 s
+
+Balanced: fairly small, fairly quick
+  original           ██████████████████████████████  60 s
+  new, Mac           ████████████████████████████    56 s
+  new, Intel server  ████████████████████████████    57 s
+
+Be quick, size matters less
+  original           ██████████████████████████████  60 s
+  new, Mac           ██████████████████████          44 s
+  new, Intel server  ██████████████████████████      51 s
+
+Unpack files
+  original           ██████████████████████████████  60 s
+  new, Mac           ██████████████████████████      51 s
+  new, Intel server  ██████████████████████████      51 s
+```
+<!-- summary:end -->
+
+Shorter bars are better. These are averages over 8 different files. Some files
+gain much more, a few gain nothing or even get slightly slower.
+
+## The numbers in detail
+
+Vanilla is `google/brotli` at commit `eb91887`. q0 is the quickest setting, q11
+creates the smallest files.
 
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
 | Compression | arm64 vanilla | arm64 this repo | gain | x86-64 vanilla | x86-64 this repo | gain |
@@ -31,8 +65,10 @@ test, so files are neither bigger nor smaller. You only wait less.
 MB/s of uncompressed data on one thread, higher is better. Geometric mean over
 8 files, window size 22, best of 3 interleaved runs. arm64 is an Apple M4 (Apple
 clang), x86-64 an Intel Xeon Gold 6346 (Linux, GCC 14). Gains depend on the
-data: single files range from about -11 % to several times faster. Output was
-also checked on an AMD EPYC 9254.
+data: single files range from about -11 % to several times faster.
+
+Compressed output was byte-identical to vanilla in every test, also on an AMD
+EPYC 9254.
 
 What changed: a fast path in the decoder, SIMD (NEON and SSE2) for the expensive
 searches of q10 and q11, and fewer memory writes when storing bits in q0 to q4.

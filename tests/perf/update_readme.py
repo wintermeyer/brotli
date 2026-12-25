@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrites the benchmark table in README.md.
+"""Rewrites the summary and the benchmark tables in README.md.
 
 Uses results of the last full runs of compare.sh (on an Apple silicon Mac) and
 "remote.sh <host> compare.sh" (on x86-64 Linux).
@@ -13,6 +13,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 README = HERE.parent.parent / "README.md"
 BEGIN = "<!-- benchmark:begin (tests/perf/update_readme.py) -->\n"
 END = "<!-- benchmark:end -->\n"
+SUMMARY_BEGIN = "<!-- summary:begin (tests/perf/update_readme.py) -->\n"
+SUMMARY_END = "<!-- summary:end -->\n"
+# Everyday words for some of the rows.
+JOBS = [
+    (("e", 11), "Make files as small as possible (the default setting)"),
+    (("e", 5), "Balanced: fairly small, fairly quick"),
+    (("e", 1), "Be quick, size matters less"),
+    (("d", 11), "Unpack files"),
+]
 ROW = re.compile(r"^([ed]) q(\d+)\s+([\d.]+)\s+([\d.]+)\s+([+-][\d.]+)%")
 EXPECTED = [("e", q) for q in range(12)] + [("d", q) for q in (1, 5, 9, 11)]
 
@@ -36,6 +45,28 @@ def speed(x):
   return f"{x:,.0f}" if x >= 100 else f"{x:.1f}" if x >= 10 else f"{x:.2f}"
 
 
+def summary(arm, x86):
+  """The same work, that takes vanilla one minute."""
+  lines = []
+  for key, job in JOBS:
+    lines.append(job)
+    bars = [("original", 60)]
+    for name, rows in (("new, Mac", arm), ("new, Intel server", x86)):
+      old, new, _ = rows[key]
+      bars.append((name, round(60 * old / new)))
+    for name, seconds in bars:
+      lines.append(f"  {name:<18} {'█' * round(seconds / 2):<30}  {seconds} s")
+    lines.append("")
+  return "```text\n" + "\n".join(lines[:-1]) + "\n```\n"
+
+
+def replace(text, begin, end, body):
+  if text.count(begin) != 1 or text.count(end) != 1:
+    sys.exit("README.md: markers not found")
+  head, rest = text.split(begin)
+  return head + begin + body + end + rest.split(end)[1]
+
+
 def table(mode, title, arm, x86):
   out = [
       f"| {title} | arm64 vanilla | arm64 this repo | gain "
@@ -55,17 +86,13 @@ def table(mode, title, arm, x86):
 def main():
   arm = load("Darwin-arm64")
   x86 = load("remote-x86_64")
-  block = (
-      BEGIN
-      + table("e", "Compression", arm, x86) + "\n"
-      + table("d", "Decompression of", arm, x86)
-      + END
-  )
   text = README.read_text()
-  if text.count(BEGIN) != 1 or text.count(END) != 1:
-    sys.exit("README.md: markers not found")
-  head, rest = text.split(BEGIN)
-  README.write_text(head + block + rest.split(END)[1])
+  text = replace(text, SUMMARY_BEGIN, SUMMARY_END, summary(arm, x86))
+  text = replace(
+      text, BEGIN, END,
+      table("e", "Compression", arm, x86) + "\n"
+      + table("d", "Decompression of", arm, x86))
+  README.write_text(text)
 
 
 if __name__ == "__main__":
