@@ -49,15 +49,19 @@ first, then unpacking of what that level packed.
 | **most** | **+100 %** | **+60 %** | **+67 %** | **+60 %** |
 <!-- benchmark:end -->
 
-Original is `google/brotli` at commit `eb91887`. Everything runs on one core,
-over the 12 files of the
-[Silesia corpus](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia), and
-each number is the total over them. Every file is used whole, and gains differ
-from file to file. The Mac build is Apple clang, the others are GCC 14.2, all
-with `-O3`. The Xeon Gold 6346 and the EPYC 9254 run other jobs at the same
-time, so their speed moves between runs. Original and new take turns within one
-run, which keeps the comparison fair. The scripts in [tests/perf](tests/perf)
-measure this, write the tables and check that the output is byte-identical.
+The benchmark packs and unpacks the 12 files of the
+[Silesia corpus](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia), a
+standard test set of 211.9 MB, each file whole. It mixes English and Polish
+text, source code, executables, databases, XML and medical images, so the result
+does not depend on one kind of data. Each number is the total over all 12 files:
+at some levels a file gains more than 100 %, another next to nothing.
+
+Original is `google/brotli` at commit `eb91887`. Everything runs on one core.
+The Mac build is Apple clang, the others are GCC 14.2, all with `-O3`. The Xeon
+Gold 6346 and the EPYC 9254 run other jobs at the same time, so their speed
+moves between runs. Original and new take turns within one run, which keeps the
+comparison fair. The scripts in [tests/perf](tests/perf) measure this, write
+the tables and check that the output is byte-identical.
 
 Everything below is the README of the original.
 
