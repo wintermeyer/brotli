@@ -197,6 +197,23 @@ OR:
 #define BROTLI_TARGET_SSE2
 #endif
 
+/* Variable shifts are slow on x86-64 without BMI2. Hot loops full of them have
+   a second instance, chosen at run time: the loop itself is BROTLI_INLINE, it is
+   called from a function that is BROTLI_TARGET_BMI2 and from a plain one. */
+#if defined(BROTLI_TARGET_X64) && !defined(__BMI2__) && \
+    !defined(_MSC_VER) && BROTLI_GNUC_HAS_ATTRIBUTE(target, 4, 9, 0)
+#define BROTLI_BMI2_DISPATCH 1
+#define BROTLI_TARGET_BMI2 __attribute__((target("bmi2")))
+#define BROTLI_HAS_BMI2() __builtin_cpu_supports("bmi2")
+/* The same for AVX2, where 32-byte vectors matter. */
+#define BROTLI_AVX2_DISPATCH 1
+#define BROTLI_TARGET_AVX2 __attribute__((target("avx2")))
+#define BROTLI_HAS_AVX2() __builtin_cpu_supports("avx2")
+#else
+#define BROTLI_BMI2_DISPATCH 0
+#define BROTLI_AVX2_DISPATCH 0
+#endif
+
 #if defined(__PPC64__)
 #define BROTLI_TARGET_POWERPC64
 #endif

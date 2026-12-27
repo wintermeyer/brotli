@@ -183,7 +183,7 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   score_t min_score = out->score;
   score_t best_score = out->score;
   size_t best_len = out->len;
-  size_t i;
+  uint32_t distances;
   /* Precalculate the hash key and prefetch the bucket. */
   const size_t hash = FN(HashBytes)(&data[cur_ix_masked], self->hash_mul_);
   const size_t key = hash >> TAG_HASH_BITS;
@@ -194,9 +194,20 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   if (self->block_bits_ > 4) PREFETCH_L1(bucket + 16);
   out->len = 0;
   out->len_code_delta = 0;
+  /* Next position is almost always the next one to be searched. */
+  {
+    const size_t next_key = FN(HashBytes)(&data[cur_ix_masked + 1],
+        self->hash_mul_) >> TAG_HASH_BITS;
+    PREFETCH_L1(&tags[next_key << self->block_bits_]);
+    PREFETCH_L1(&buckets[next_key << self->block_bits_]);
+    PREFETCH_L1(&num[next_key]);
+  }
 
   /* Try last distance first. */
-  for (i = 0; i < (size_t)self->num_last_distances_to_check_; ++i) {
+  distances = LastDistanceMask(data, ring_buffer_mask, distance_cache, cur_ix,
+      (size_t)self->num_last_distances_to_check_);
+  for (; distances != 0; distances &= distances - 1) {
+    const size_t i = LowestBit(distances);
     const size_t backward = (size_t)distance_cache[i];
     size_t prev_ix = (size_t)(cur_ix - backward);
     if (prev_ix >= cur_ix) {

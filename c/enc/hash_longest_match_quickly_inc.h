@@ -168,6 +168,12 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   size_t prev_ix = cur_ix - cached_backward;
 
   out->len_code_delta = 0;
+  if (BUCKET_SWEEP == 4) {
+    /* Big table. Next position is almost always the next one to be searched. */
+    const size_t next_key = FN(HashBytes)(&data[cur_ix_masked + 1]);
+    PREFETCH_L1(&buckets[next_key]);
+    PREFETCH_L1(&buckets[(next_key + 16) & BUCKET_MASK]);
+  }
   if (prev_ix < cur_ix && cached_backward <= max_backward) {
     prev_ix &= (uint32_t)ring_buffer_mask;
     if (((uint32_t)(compare_char ^ data[prev_ix + best_len]) |

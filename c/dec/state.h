@@ -309,6 +309,13 @@ struct BrotliDecoderStateStruct {
   HuffmanCode* context_htrees[64];
   /* True if fast command loop can resolve dictionary references. */
   BROTLI_BOOL use_builtin_dictionary;
+  /* Tables of fast command loop, see command_loop_inc.h. */
+  uint32_t fast_command_bits;
+  uint32_t fast_literal_bits;
+  uint64_t* fast_tables;  /* owns memory */
+  const uint64_t* fast_commands;
+  const uint64_t* fast_distances;
+  const HuffmanCode* fast_literals;
 
   /* For partial write operations. */
   size_t rb_roundtrips;  /* how many times we went around the ring-buffer */

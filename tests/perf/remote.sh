@@ -1,40 +1,31 @@
-#!/bin/bash
-# Runs compare.sh, web.sh, zstd.sh or verify.sh on a Linux machine, for the working tree:
-#   tests/perf/remote.sh user@host compare.sh
-# Needs ssh access, git, gcc and python3 there. Uses a temporary directory, that
-# is removed afterwards. The benchmark is pinned to the least busy core; results
-# go to tests/perf/bin/remote-<machine>.
-set -euo pipefail
-HOST=$1
-SCRIPT=$2
-HERE=$(cd "$(dirname "$0")" && pwd)
-ROOT=$(cd "$HERE/../.." && pwd)
-case $SCRIPT in compare.sh | web.sh | zstd.sh | verify.sh) ;; *) echo "unknown: $SCRIPT"; exit 1 ;; esac
-
-remote() { ssh -o BatchMode=yes "$HOST" "$@"; }
-DIR=$(remote 'mktemp -d /tmp/brotli-bench.XXXXXX')
-case $DIR in /tmp/brotli-bench.??????) ;; *) echo "bad directory: $DIR"; exit 1 ;; esac
-trap 'remote "rm -rf $DIR"' EXIT
-
-COPYFILE_DISABLE=1 tar -C "$ROOT" --exclude tests/perf/bin -czf - . |
-    remote "tar -C $DIR -xzf - 2> /dev/null"
-if [ "$SCRIPT" = web.sh ] || [ "$SCRIPT" = zstd.sh ]; then
-  # Run the script locally first, it downloads the page, or the source of zstd.
-  remote "mkdir -p $DIR/tests/perf/bin/web $DIR/tests/perf/bin/zstd"
-  scp -q "$HERE/bin/web/nytimes.html" "$HOST:$DIR/tests/perf/bin/web/"
-fi
-if [ "$SCRIPT" = zstd.sh ]; then
-  scp -q "$HERE"/bin/zstd/*.tar.gz "$HOST:$DIR/tests/perf/bin/zstd/"
-fi
-remote "uptime; lscpu | grep 'Model name'"
-if [ "$SCRIPT" = verify.sh ]; then
-  remote "cd $DIR && nice -n 10 bash tests/perf/verify.sh 2>&1"
+#!/bin/sh
+# On another machine, for x86-64:
+#   remote.sh <user@host> <remote-dir> <remote-corpus-dir> : what compare.sh does
+#   remote.sh <user@host> <remote-dir> verify              : what verify.sh does
+# Sends vanilla and the working tree to <remote-dir>/perf, builds and runs there
+# with the machine's cc. The measurement fetches compare.txt into bin/<cpu>/
+set -e
+VANILLA=eb91887887564007363be8e098a1809bae3967b0
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+[ $# -eq 3 ] || { echo "usage: remote.sh <user@host> <remote-dir> <remote-corpus-dir>|verify"; exit 2; }
+host=$1 dir=$2/perf corpus=$3
+tmp=$(mktemp -d)
+trap 'rm -r "$tmp"' EXIT
+mkdir -p "$tmp/vanilla" "$tmp/new/tests/perf" "$tmp/new/java/org/brotli/dec"
+git -C "$ROOT" archive "$VANILLA" c | tar -x -C "$tmp/vanilla"
+cp -R "$ROOT/c" "$tmp/new/c"
+cp "$ROOT"/tests/perf/*.* "$tmp/new/tests/perf/"
+if [ "$corpus" = verify ]; then
+  cp -R "$ROOT/tests/testdata" "$tmp/new/tests/testdata"
+  cp "$ROOT/java/org/brotli/dec/Decode.java" "$tmp/new/java/org/brotli/dec/"
+  run="VANILLA_DIR=\$PWD/vanilla nice -n 10 bash new/tests/perf/verify.sh"
 else
-  remote "cd $DIR && cpu=\$(python3 tests/perf/idle_core.py) &&
-      echo \"pinned to CPU \$cpu\" &&
-      taskset -c \$cpu bash tests/perf/$SCRIPT 2>&1" | grep -v '^\(base\|new\) '
-  OUT=$HERE/bin/remote-$(remote uname -m)
-  mkdir -p "$OUT"
-  remote "cat $DIR/tests/perf/bin/Linux-*/${SCRIPT%.sh}.txt" > "$OUT/${SCRIPT%.sh}.txt"
+  run="python3 new/tests/perf/compare.py vanilla/c new/c '$corpus' out"
 fi
-remote uptime
+(cd "$tmp" && COPYFILE_DISABLE=1 tar -czf - vanilla new) |
+  ssh -o ServerAliveInterval=30 "$host" "mkdir -p '$dir' && cd '$dir' && rm -rf vanilla new && tar -xzmf - 2> /dev/null && $run"
+[ "$corpus" != verify ] || exit 0
+platform=$(ssh "$host" "cat '$dir/out/folder.txt'")
+mkdir -p "$ROOT/tests/perf/bin/$platform"
+scp -q "$host:$dir/out/compare.txt" "$host:$dir/out/details.txt" "$ROOT/tests/perf/bin/$platform/"
+echo "wrote bin/$platform/compare.txt"

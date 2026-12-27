@@ -8,8 +8,8 @@
 /* Fast command loop; included by decode.c for 64-bit little-endian targets.
 
    It decodes only complete, "boring" commands, with the whole decoder state
-   held in registers. Anything rare (block switch, dictionary reference, end of
-   ring-buffer, end of input) is handed over to the generic state machine in
+   held in registers. Anything rare (block switch, end of ring-buffer, end of
+   metablock, end of input) is handed over to the generic state machine in
    ProcessCommandsInternal, which remains the reference implementation. */
 
 /* Tells where ProcessCommandsInternal has to resume. */
@@ -17,8 +17,7 @@ typedef enum {
   FAST_LOOP_COMMAND_BEGIN,          /* nothing is consumed */
   FAST_LOOP_COMMAND_INNER,          /* |*insert_length| literals to go */
   FAST_LOOP_POST_DECODE_LITERALS,   /* distance is not decoded yet */
-  FAST_LOOP_POST_DECODE_DISTANCE,   /* distance is decoded, nothing copied */
-  FAST_LOOP_METABLOCK_DONE
+  FAST_LOOP_POST_DECODE_DISTANCE    /* distance is decoded, nothing copied */
 } FastLoopExit;
 
 /* Branchless refill: 56..63 bits are available afterwards. Reads 8 bytes, and
@@ -31,10 +30,29 @@ typedef enum {
   bit_pos |= 56;                                                 \
 }
 
+/* Unlike BitMask, supports up to 63 bits. Without BMI2 a load is faster than a
+   variable shift. */
+#if defined(BROTLI_TARGET_X64) && !defined(__BMI2__)
+#define FAST_MASK_4(N) \
+  (((uint64_t)1 << (N)) - 1), (((uint64_t)2 << (N)) - 1), \
+  (((uint64_t)4 << (N)) - 1), (((uint64_t)8 << (N)) - 1)
+#define FAST_MASK_16(N) \
+  FAST_MASK_4(N), FAST_MASK_4(N + 4), FAST_MASK_4(N + 8), FAST_MASK_4(N + 12)
+static const uint64_t kFastMask[64] = {
+  FAST_MASK_16(0), FAST_MASK_16(16), FAST_MASK_16(32), FAST_MASK_16(48)
+};
+#undef FAST_MASK_16
+#undef FAST_MASK_4
+#define FAST_LOW_BITS(N) (val & \
+    (bmi2 ? (((uint64_t)1 << ((N) & 63)) - 1) : kFastMask[(N) & 63]))
+#else
+#define FAST_LOW_BITS(N) (val & (((uint64_t)1 << ((N) & 63)) - 1))
+#endif
+
 #define FAST_DROP(N) { val >>= ((N) & 63u); bit_pos -= (N); }
 
-/* Decodes symbol. |E| gets a table entry: length in bits 0..7, value in bits
-   16..31. Consumes up to 15 bits. */
+/* Decodes symbol with the original tables. |E| gets a table entry: length in
+   bits 0..7, value in bits 16..31. Consumes up to 15 bits. */
 #define FAST_READ_SYMBOL(E, TABLE) \
   FAST_READ_SYMBOL_AT(E, (TABLE) + (val & HUFFMAN_TABLE_MASK))
 #define FAST_READ_SYMBOL_AT(E, ENTRY) {                                 \
@@ -47,6 +65,191 @@ typedef enum {
     E = BrotliUnalignedRead32(table_);                                  \
   }                                                                     \
   FAST_DROP((brotli_reg_t)E);                                           \
+}
+
+/* Derived tables. The chain "bits -> symbol -> number of extra bits -> next
+   symbol" limits the speed, so the tables of the fast loop tell the total number
+   of bits to consume with a single load. Their index is wider, too, where that
+   pays off: the second level of the original tables costs a branch, that is
+   hard to predict.
+
+   Command, 64 bits:
+      0..7   number of bits to consume, including extra bits
+      8..15  length of the code
+     16..23  length of the code and the extra bits of insert length
+     24..31  distance context, or FAST_IMPLICIT_DISTANCE, or FAST_RARE
+     32..47  base of insert length
+     48..63  base of copy length
+   Distance, 64 bits:
+      0..7   number of bits to consume, including extra bits
+      8..15  length of the code
+     16..23  0 for regular codes, FAST_RARE, or FAST_SHORT_CODE + code
+     32..63  base of distance
+   Literal: same as HuffmanCode; if length is greater than the number of index
+   bits, then the original table has to be used. */
+#define FAST_IMPLICIT_DISTANCE 4
+#define FAST_RARE 0x80
+#define FAST_SHORT_CODE 0x40
+/* Regular commands leave at least 11 of 56 bits. */
+#define FAST_MAX_COMMAND_BITS 45
+
+static uint64_t FastCommandEntry(uint32_t code_bits, uint32_t symbol) {
+  const CmdLutElement cmd = kCmdLut[symbol];
+  const uint32_t insert_end = code_bits + cmd.insert_len_extra_bits;
+  const uint32_t total = insert_end + cmd.copy_len_extra_bits;
+  const uint32_t kind =
+      cmd.distance_code >= 0 ? FAST_IMPLICIT_DISTANCE : cmd.context;
+  if (total > FAST_MAX_COMMAND_BITS) return (uint64_t)FAST_RARE << 24;
+  return total | (code_bits << 8) | (insert_end << 16) | (kind << 24) |
+      ((uint64_t)cmd.insert_len_offset << 32) |
+      ((uint64_t)cmd.copy_len_offset << 48);
+}
+
+/* Looks up code of up to |index_bits| bits; fails if code is longer. */
+static BROTLI_INLINE BROTLI_BOOL FastResolve(const HuffmanCode* tree,
+    uint32_t index, uint32_t index_bits, uint32_t* code_bits, uint32_t* symbol) {
+  HuffmanCode e = tree[index & HUFFMAN_TABLE_MASK];
+  uint32_t length = e.bits;
+  if (length > HUFFMAN_TABLE_BITS) {
+    const uint32_t rest = index >> HUFFMAN_TABLE_BITS;
+    e = tree[(index & HUFFMAN_TABLE_MASK) + e.value +
+        (rest & (uint32_t)BitMask(length - HUFFMAN_TABLE_BITS))];
+    length = HUFFMAN_TABLE_BITS + e.bits;
+    if (length > index_bits) return BROTLI_FALSE;
+  }
+  *code_bits = length;
+  *symbol = e.value;
+  return BROTLI_TRUE;
+}
+
+/* Table repeats itself after that many entries. In canonical code the longest
+   codes are the last ones, i.e. they start with ones only. */
+static BROTLI_INLINE uint32_t FastTablePeriod(const HuffmanCode* tree) {
+  return 1u << BROTLI_MIN(
+      uint32_t, tree[HUFFMAN_TABLE_MASK].bits, HUFFMAN_TABLE_BITS);
+}
+
+static BROTLI_INLINE void FastTableReplicate(
+    uint64_t* table, uint32_t period, uint32_t size) {
+  for (; period < size; period *= 2) {
+    memcpy(table + period, table, period * sizeof(uint64_t));
+  }
+}
+
+static void BuildFastCommandTable(
+    uint64_t* table, const HuffmanCode* tree, uint32_t index_bits) {
+  const uint32_t size = 1u << index_bits;
+  const uint32_t period = FastTablePeriod(tree);
+  uint32_t i;
+  for (i = 0; i < period; ++i) {
+    if (tree[i].bits <= HUFFMAN_TABLE_BITS) {
+      table[i] = FastCommandEntry(tree[i].bits, tree[i].value);
+    }
+  }
+  FastTableReplicate(table, period, size);
+  if (tree[HUFFMAN_TABLE_MASK].bits <= HUFFMAN_TABLE_BITS) return;
+  for (i = 0; i <= HUFFMAN_TABLE_MASK; ++i) {
+    uint32_t j;
+    if (tree[i].bits <= HUFFMAN_TABLE_BITS) continue;
+    for (j = i; j < size; j += HUFFMAN_TABLE_MASK + 1) {
+      uint32_t code_bits;
+      uint32_t symbol;
+      table[j] = FastResolve(tree, j, index_bits, &code_bits, &symbol) ?
+          FastCommandEntry(code_bits, symbol) : (uint64_t)FAST_RARE << 24;
+    }
+  }
+}
+
+static void BuildFastDistanceTable(uint64_t* table, const HuffmanCode* tree,
+    const BrotliMetablockBodyArena* body) {
+  const uint32_t period = FastTablePeriod(tree);
+  uint32_t i;
+  for (i = 0; i < period; ++i) {
+    const uint32_t code_bits = tree[i].bits;
+    const uint32_t code = tree[i].value;
+    if (code_bits > HUFFMAN_TABLE_BITS) {
+      table[i] = (uint64_t)FAST_RARE << 16;
+    } else if (code < BROTLI_NUM_DISTANCE_SHORT_CODES) {
+      table[i] = code_bits | (code_bits << 8) |
+          ((FAST_SHORT_CODE + code) << 16);
+    } else {
+      table[i] = (code_bits + body->dist_extra_bits[code]) |
+          (code_bits << 8) |
+          ((uint64_t)(uint32_t)body->dist_offset[code] << 32);
+    }
+  }
+  FastTableReplicate(table, period, HUFFMAN_TABLE_MASK + 1);
+}
+
+static void BuildFastLiteralTable(
+    HuffmanCode* table, const HuffmanCode* tree, uint32_t index_bits) {
+  const uint32_t size = 1u << index_bits;
+  uint32_t i;
+  for (i = 0; i < size; i += HUFFMAN_TABLE_MASK + 1) {
+    memcpy(table + i, tree, (HUFFMAN_TABLE_MASK + 1) * sizeof(HuffmanCode));
+  }
+  for (i = 0; i <= HUFFMAN_TABLE_MASK; ++i) {
+    uint32_t j;
+    if (tree[i].bits <= HUFFMAN_TABLE_BITS) continue;
+    for (j = i; j < size; j += HUFFMAN_TABLE_MASK + 1) {
+      uint32_t code_bits;
+      uint32_t symbol;
+      if (FastResolve(tree, j, index_bits, &code_bits, &symbol)) {
+        table[j] = ConstructHuffmanCode((uint8_t)code_bits, (uint16_t)symbol);
+      } else {
+        table[j].bits = BROTLI_HUFFMAN_MAX_CODE_LENGTH;
+      }
+    }
+  }
+}
+
+/* Builds tables for the current metablock. */
+static BROTLI_BOOL PrepareFastCommandLoop(BrotliDecoderState* s) {
+  const size_t num_literal = s->literal_hgroup.num_htrees;
+  const size_t num_command = s->insert_copy_hgroup.num_htrees;
+  const size_t num_distance = s->distance_hgroup.num_htrees;
+  const size_t length = (size_t)s->meta_block_remaining_len;
+  size_t size;
+  size_t i;
+  uint64_t* p;
+  BROTLI_BOOL trivial = BROTLI_FALSE;
+  for (i = 0; i < 8; ++i) {
+    if (s->trivial_literal_contexts[i]) trivial = BROTLI_TRUE;
+  }
+  /* Wide tables have to pay off, and to fit L1 cache. */
+  s->fast_command_bits = (length >> 13) >= num_command ? 9 : 8;
+  s->fast_literal_bits = 8;
+  if (trivial && (length >> 13) >= num_literal) {
+    s->fast_literal_bits = num_literal <= 2 ? 11 : 10;
+  }
+  size = (num_command << s->fast_command_bits) + (num_distance << 8);
+  if (s->fast_literal_bits > 8) {
+    size += num_literal << (s->fast_literal_bits - 1);
+  }
+  BROTLI_DECODER_FREE(s, s->fast_tables);
+  p = (uint64_t*)BROTLI_DECODER_ALLOC(s, size * sizeof(uint64_t));
+  if (!p) return BROTLI_FALSE;
+  s->fast_tables = p;
+  s->fast_commands = p;
+  for (i = 0; i < num_command; ++i) {
+    BuildFastCommandTable(
+        p, s->insert_copy_hgroup.htrees[i], s->fast_command_bits);
+    p += (size_t)1 << s->fast_command_bits;
+  }
+  s->fast_distances = p;
+  for (i = 0; i < num_distance; ++i) {
+    BuildFastDistanceTable(p, s->distance_hgroup.htrees[i], &s->arena.body);
+    p += 256;
+  }
+  s->fast_literals = (HuffmanCode*)p;
+  if (s->fast_literal_bits > 8) {
+    for (i = 0; i < num_literal; ++i) {
+      BuildFastLiteralTable((HuffmanCode*)p, s->literal_hgroup.htrees[i],
+          s->fast_literal_bits);
+      p += (size_t)1 << (s->fast_literal_bits - 1);
+    }
+  }
+  return BROTLI_TRUE;
 }
 
 static BROTLI_INLINE void FastCopy16(uint8_t* dst, const uint8_t* src) {
@@ -67,8 +270,14 @@ static BROTLI_INLINE void FastCopyMatch(
     uint8_t* dst, const uint8_t* src, size_t distance, size_t len) {
   uint8_t* const end = dst + len;
   if (BROTLI_PREDICT_TRUE(distance >= 16)) {
+    /* Whether 16 bytes suffice is hard to predict. If so, then the second copy
+       repeats the first one. */
+    const size_t second = (len > 16) ? 16 : 0;
     FastCopy16(dst, src);
-    if (len > 16) {
+    FastCopy16(dst + second, src + second);
+    if (BROTLI_PREDICT_FALSE(len > 32)) {
+      dst += 16;
+      src += 16;
       do {
         dst += 16;
         src += 16;
@@ -90,9 +299,23 @@ static BROTLI_INLINE void FastCopyMatch(
     } while (dst < end);
   }
 #else
-  do {
-    *dst++ = *src++;
-  } while (dst < end);
+  if (distance >= 8) {
+    do {
+      BrotliUnalignedWrite64(dst, BrotliUnalignedRead64(src));
+      dst += 8;
+      src += 8;
+    } while (dst < end);
+  } else {
+    /* Replicate pattern to the whole word; the same as above. */
+    const uint64_t pattern =
+        (BROTLI_UNALIGNED_LOAD64LE(src) << (64 - 8 * distance) >>
+        (64 - 8 * distance)) * kOverlapFactor[distance];
+    const size_t step = kOverlapStep8[distance];
+    do {
+      BROTLI_UNALIGNED_STORE64LE(dst, pattern);
+      dst += step;
+    } while (dst < end);
+  }
 #endif
 }
 
@@ -174,8 +397,8 @@ static BROTLI_NOINLINE size_t FastDictionaryWord(
   return (size_t)(out - dst);
 }
 
-static BROTLI_NOINLINE FastLoopExit ProcessCommandsFast(
-    BrotliDecoderState* s, int* insert_length) {
+static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
+    BrotliDecoderState* s, int* insert_length, const int bmi2) {
   /* Bit reader. */
   brotli_reg_t val = s->br.val_;
   brotli_reg_t bit_pos = s->br.bit_pos_;
@@ -185,21 +408,29 @@ static BROTLI_NOINLINE FastLoopExit ProcessCommandsFast(
   uint8_t* const ringbuffer = s->ringbuffer;
   const size_t ringbuffer_size = (size_t)s->ringbuffer_size;
   const size_t ringbuffer_mask = (size_t)s->ringbuffer_mask;
-  size_t pos = (size_t)s->pos;
-  int64_t remaining = s->meta_block_remaining_len;
+  uint8_t* out = ringbuffer + s->pos;
+  const size_t metablock_end =
+      (size_t)s->pos + (size_t)s->meta_block_remaining_len;
+  /* Position that is not reached here: neither end of ring-buffer nor end of
+     metablock have to be handled. */
+  uint8_t* const end =
+      ringbuffer + BROTLI_MIN(size_t, ringbuffer_size, metablock_end);
   /* Block-switch bound state; all block switches happen outside. */
-  const HuffmanCode* const htree_command = s->htree_command;
-  const HuffmanCode* const literal_htree = s->literal_htree;
-  const HuffmanCode* const* const context_htrees = (const HuffmanCode* const*)s->context_htrees;
-  HuffmanCode** const distance_htrees = s->distance_hgroup.htrees;
-  const uint8_t* const dist_context_map_slice = s->dist_context_map_slice;
+  const uint64_t* const commands = s->fast_commands +
+      ((size_t)s->block_type_rb[3] << s->fast_command_bits);
+  const brotli_reg_t command_mask = BitMask(s->fast_command_bits);
+  const uint64_t* distances[4];
+  const HuffmanCode* const* const context_htrees =
+      (const HuffmanCode* const*)s->context_htrees;
   const uint8_t* const context_lookup = s->context_lookup;
   const int trivial_literal_context = s->trivial_literal_context;
+  const HuffmanCode* literals = s->literal_htree;
+  const uint32_t literal_bits = s->fast_literal_bits;
+  const brotli_reg_t literal_mask = BitMask(literal_bits);
   brotli_reg_t literals_left = s->block_length[0];
   brotli_reg_t commands_left = s->block_length[1];
   brotli_reg_t distances_left = s->block_length[2];
   /* Distances. */
-  const BrotliMetablockBodyArena* const body = &s->arena.body;
   const brotli_reg_t distance_postfix_bits = s->distance_postfix_bits;
   const size_t max_backward_distance = (size_t)s->max_backward_distance;
   size_t max_distance = (size_t)s->max_distance;
@@ -207,21 +438,37 @@ static BROTLI_NOINLINE FastLoopExit ProcessCommandsFast(
   uint32_t dist_rb_idx = (uint32_t)s->dist_rb_idx;
 
   FastLoopExit result;
-  CmdLutElement cmd;
+  uint32_t kind = 0;
   size_t insert = 0;
   size_t copy = 0;
+  size_t i;
 
+  for (i = 0; i < 4; ++i) {
+    distances[i] = s->fast_distances +
+        ((size_t)s->dist_context_map_slice[i] << HUFFMAN_TABLE_BITS);
+  }
+  if (literal_bits > HUFFMAN_TABLE_BITS) {
+    literals = s->fast_literals +
+        ((size_t)s->context_map_slice[0] << literal_bits);
+  }
   s->use_builtin_dictionary = HasOnlyBuiltInDictionary(s);
+  BROTLI_UNUSED(bmi2);
   if (bit_pos > 63) {
     /* Accumulator is full, return one byte. */
     bit_pos -= 8;
     --next_in;
   }
 
-  if (BROTLI_PREDICT_TRUE(next_in < guard_in)) FAST_REFILL();
+  /* Two last bytes are used without a look at the ring-buffer bounds. */
+  if (BROTLI_PREDICT_FALSE(next_in >= guard_in) || s->pos < 2) {
+    result = FAST_LOOP_COMMAND_BEGIN;
+    goto save_state;
+  }
+  FAST_REFILL();
 
+  /* Invariant: at least 11 bits are available here, enough for the index. */
   for (;;) {
-    uint32_t entry;
+    uint64_t entry;
     brotli_reg_t code;
     size_t distance;
 
@@ -232,134 +479,142 @@ static BROTLI_NOINLINE FastLoopExit ProcessCommandsFast(
     }
     /* From here up to the distance (excluding literals) at most 63 bits are
        consumed before the last refill, i.e. less than 24 bytes are accessed. */
-    {
-      const HuffmanCode* first = htree_command + (val & HUFFMAN_TABLE_MASK);
-      FAST_REFILL();
-      FAST_READ_SYMBOL_AT(entry, first);
-    }
-    cmd = kCmdLut[entry >> 16];
+    entry = commands[val & command_mask];
+    FAST_REFILL();
     --commands_left;
-    insert = cmd.insert_len_offset +
-        (size_t)(val & BitMask(cmd.insert_len_extra_bits));
-    FAST_DROP((brotli_reg_t)cmd.insert_len_extra_bits);
-    if (BROTLI_PREDICT_FALSE(cmd.copy_len_extra_bits > 16)) FAST_REFILL();
-    copy = cmd.copy_len_offset +
-        (size_t)(val & BitMask(cmd.copy_len_extra_bits));
-    FAST_DROP((brotli_reg_t)cmd.copy_len_extra_bits);
+    kind = (uint32_t)entry >> 24;
+    if (BROTLI_PREDICT_TRUE(kind != FAST_RARE)) {
+      insert = (size_t)((entry >> 32) & 0xFFFF) + (size_t)(
+          FAST_LOW_BITS((uint8_t)(entry >> 16)) >> ((entry >> 8) & 63));
+      copy = (size_t)(entry >> 48) + (size_t)(
+          FAST_LOW_BITS((uint8_t)entry) >> ((entry >> 16) & 63));
+      FAST_DROP(entry);
+    } else {
+      CmdLutElement cmd;
+      uint32_t symbol;
+      FAST_READ_SYMBOL(symbol, s->htree_command);
+      cmd = kCmdLut[symbol >> 16];
+      insert = cmd.insert_len_offset +
+          (size_t)(val & BitMask(cmd.insert_len_extra_bits));
+      FAST_DROP((brotli_reg_t)cmd.insert_len_extra_bits);
+      FAST_REFILL();
+      copy = cmd.copy_len_offset +
+          (size_t)(val & BitMask(cmd.copy_len_extra_bits));
+      FAST_DROP((brotli_reg_t)cmd.copy_len_extra_bits);
+      kind = cmd.distance_code >= 0 ? FAST_IMPLICIT_DISTANCE : cmd.context;
+    }
 
     if (insert != 0) {
-      uint8_t* out = ringbuffer + pos;
       uint8_t* const out_end = out + insert;
-      remaining -= (int64_t)insert;
-      if (BROTLI_PREDICT_FALSE(insert > literals_left) ||
-          BROTLI_PREDICT_FALSE(insert >= ringbuffer_size - pos)) {
-        result = FAST_LOOP_COMMAND_INNER;
-        goto save_command;
-      }
+      uint32_t literal;
       /* Literal takes at most 15 bits; test covers the whole run. */
-      if (BROTLI_PREDICT_FALSE(
-          guard_in - next_in <= (ptrdiff_t)(2 * insert))) {
+      if (BROTLI_PREDICT_FALSE(insert > literals_left) ||
+          BROTLI_PREDICT_FALSE(out_end >= end) ||
+          BROTLI_PREDICT_FALSE(
+              guard_in - next_in <= (ptrdiff_t)(2 * insert))) {
         result = FAST_LOOP_COMMAND_INNER;
         goto save_command;
       }
+      if ((bit_pos & 0xFF) < 15) FAST_REFILL();
       if (trivial_literal_context) {
         /* Refill on every step looks wasteful, but it costs almost no latency
            and leaves just one hard-to-predict branch per run. */
-        while (BROTLI_PREDICT_FALSE(out_end - out > 8)) {
-          FAST_REFILL();
-          FAST_READ_SYMBOL(entry, literal_htree);
-          out[0] = (uint8_t)(entry >> 16);
-          FAST_READ_SYMBOL(entry, literal_htree);
-          out[1] = (uint8_t)(entry >> 16);
-          FAST_READ_SYMBOL(entry, literal_htree);
-          out[2] = (uint8_t)(entry >> 16);
-          out += 3;
-        }
-        if ((bit_pos & 0xFF) < 15) FAST_REFILL();
         do {
-          const HuffmanCode* first = literal_htree + (val & HUFFMAN_TABLE_MASK);
+          literal = BrotliUnalignedRead32(literals + (val & literal_mask));
           FAST_REFILL();
-          FAST_READ_SYMBOL_AT(entry, first);
-          *out++ = (uint8_t)(entry >> 16);
+          if (BROTLI_PREDICT_FALSE((literal & 0xFF) > literal_bits)) {
+            FAST_READ_SYMBOL(literal, s->literal_htree);
+          } else {
+            FAST_DROP((brotli_reg_t)literal);
+          }
+          *out++ = (uint8_t)(literal >> 16);
         } while (out != out_end);
       } else {
-        size_t p1 = ringbuffer[(pos - 1) & ringbuffer_mask];
-        size_t c2 = context_lookup[
-            256 + ringbuffer[(pos - 2) & ringbuffer_mask]];
-        if ((bit_pos & 0xFF) < 15) FAST_REFILL();
+        size_t p1 = out[-1];
+        size_t c2 = context_lookup[256 + out[-2]];
         do {
-          const HuffmanCode* htree =
-              context_htrees[context_lookup[p1] | c2] + (val & HUFFMAN_TABLE_MASK);
+          const HuffmanCode* htree = context_htrees[context_lookup[p1] | c2] +
+              (val & HUFFMAN_TABLE_MASK);
           FAST_REFILL();
           c2 = context_lookup[256 + p1];
-          FAST_READ_SYMBOL_AT(entry, htree);
-          p1 = (entry >> 16) & 0xFF;
+          FAST_READ_SYMBOL_AT(literal, htree);
+          p1 = (literal >> 16) & 0xFF;
           *out++ = (uint8_t)p1;
         } while (out != out_end);
       }
       literals_left -= insert;
-      pos += insert;
-      if (BROTLI_PREDICT_FALSE(remaining <= 0)) {
-        insert = 0;
-        result = FAST_LOOP_METABLOCK_DONE;
-        goto save_command;
-      }
     }
 
-    if (cmd.distance_code >= 0) {
+    if (kind == FAST_IMPLICIT_DISTANCE) {
       code = 0;
+      distance = (size_t)dist_rb[(dist_rb_idx - 1) & 3];
     } else {
-      if (BROTLI_PREDICT_FALSE(distances_left == 0) ||
-          BROTLI_PREDICT_FALSE(next_in >= guard_in)) {
+      if (BROTLI_PREDICT_FALSE(distances_left-- == 0)) {
+        distances_left = 0;
+        insert = 0;
         result = FAST_LOOP_POST_DECODE_LITERALS;
         goto save_command;
       }
-      --distances_left;
-      if ((bit_pos & 0xFF) < 47) FAST_REFILL();
-      FAST_READ_SYMBOL(entry,
-          distance_htrees[dist_context_map_slice[cmd.context]]);
-      code = entry >> 16;
-    }
-    if (code >= BROTLI_NUM_DISTANCE_SHORT_CODES) {
-      const brotli_reg_t nbits = body->dist_extra_bits[code];
-      distance = (size_t)(int)(body->dist_offset[code] +
-          ((val & BitMask(nbits)) << distance_postfix_bits));
-      FAST_DROP(nbits);
-    } else if (code == 0) {
-      distance = (size_t)dist_rb[(dist_rb_idx - 1) & 3];
-    } else if (code < 4) {
-      distance = (size_t)dist_rb[(dist_rb_idx - 1 - code) & 3];
-    } else {
-      /* 4..9 adjust last distance, 10..15 - the second last. */
-      const uint32_t is_second = (code >= 10);
-      const uint32_t base = (uint32_t)code - (is_second ? 10 : 4);
-      const int delta = (int)((0x605142u >> (4 * base)) & 0xF) - 3;
-      const int d = dist_rb[(dist_rb_idx - 1 - is_second) & 3] + delta;
-      distance = (size_t)((d <= 0) ? 0x7FFFFFFF : d);
-    }
-    if (max_distance != max_backward_distance) {
-      max_distance = BROTLI_MIN(size_t, pos, max_backward_distance);
+      entry = distances[kind][val & HUFFMAN_TABLE_MASK];
+      FAST_REFILL();
+      code = (entry >> 16) & 0xFF;
+      if (BROTLI_PREDICT_TRUE(code == 0)) {
+        code = BROTLI_NUM_DISTANCE_SHORT_CODES;
+        distance = (size_t)(int)(uint32_t)((entry >> 32) +
+            ((FAST_LOW_BITS((uint8_t)entry) >> ((entry >> 8) & 63)) <<
+            distance_postfix_bits));
+        FAST_DROP(entry);
+      } else {
+        if (code == FAST_RARE) {
+          uint32_t symbol;
+          FAST_READ_SYMBOL(symbol, s->distance_hgroup.htrees[
+              s->dist_context_map_slice[kind]]);
+          code = symbol >> 16;
+        } else {
+          FAST_DROP(entry);
+          code -= FAST_SHORT_CODE;
+        }
+        if (code >= BROTLI_NUM_DISTANCE_SHORT_CODES) {
+          const BrotliMetablockBodyArena* const body = &s->arena.body;
+          const brotli_reg_t nbits = body->dist_extra_bits[code];
+          distance = (size_t)(int)(body->dist_offset[code] +
+              ((val & BitMask(nbits)) << distance_postfix_bits));
+          FAST_DROP(nbits);
+        } else if (code < 4) {
+          distance = (size_t)dist_rb[(dist_rb_idx - 1 - code) & 3];
+        } else {
+          /* 4..9 adjust last distance, 10..15 - the second last. */
+          const uint32_t is_second = (code >= 10);
+          const uint32_t base = (uint32_t)code - (is_second ? 10 : 4);
+          const int delta = (int)((0x605142u >> (4 * base)) & 0xF) - 3;
+          const int d = dist_rb[(dist_rb_idx - 1 - is_second) & 3] + delta;
+          distance = (size_t)((d <= 0) ? 0x7FFFFFFF : d);
+        }
+      }
     }
 
     {
-      const size_t src_start = (pos - distance) & ringbuffer_mask;
+      const size_t src_start =
+          ((size_t)(out - ringbuffer) - distance) & ringbuffer_mask;
+      /* |max_distance| grows only, thus it is enough to update it on demand. */
+      if (BROTLI_PREDICT_FALSE(distance > max_distance) &&
+          max_distance != max_backward_distance) {
+        max_distance = BROTLI_MIN(
+            size_t, (size_t)(out - ringbuffer), max_backward_distance);
+      }
       if (BROTLI_PREDICT_FALSE(distance > max_distance)) {
-        const size_t len = FastDictionaryWord(s, ringbuffer + pos,
+        const size_t len = FastDictionaryWord(s, out,
             distance - max_distance - 1, copy);
-        if (len != 0 && len < ringbuffer_size - pos) {
+        if (len != 0 && out + len < end) {
           /* Dictionary references do not update last distances. */
-          pos += len;
-          remaining -= (int64_t)len;
-          if (BROTLI_PREDICT_FALSE(remaining <= 0)) {
-            result = FAST_LOOP_METABLOCK_DONE;
-            goto save_state;
-          }
+          out += len;
           continue;
         }
       }
       if (BROTLI_PREDICT_FALSE(distance > max_distance) ||
-          BROTLI_PREDICT_FALSE(pos + copy >= ringbuffer_size) ||
+          BROTLI_PREDICT_FALSE(out + copy >= end) ||
           BROTLI_PREDICT_FALSE(src_start + copy >= ringbuffer_size)) {
+        insert = 0;
         s->distance_code = (int)distance;
         s->distance_context = (code == 0) ? 1 : 0;
         dist_rb_idx -= (code == 0) ? 1 : 0;
@@ -371,28 +626,36 @@ static BROTLI_NOINLINE FastLoopExit ProcessCommandsFast(
         dist_rb[dist_rb_idx & 3] = (int)distance;
         ++dist_rb_idx;
       }
-      FastCopyMatch(ringbuffer + pos, ringbuffer + src_start, distance, copy);
-      pos += copy;
-      remaining -= (int64_t)copy;
-      if (BROTLI_PREDICT_FALSE(remaining <= 0)) {
-        result = FAST_LOOP_METABLOCK_DONE;
-        goto save_state;
-      }
+      FastCopyMatch(out, ringbuffer + src_start, distance, copy);
+      out += copy;
     }
   }
 
 save_command:
-  s->distance_code = cmd.distance_code;
-  s->distance_context = cmd.context;
-  s->dist_htree_index = dist_context_map_slice[cmd.context];
-  s->copy_length = (int)copy;
+  {
+    const size_t context = (kind == FAST_IMPLICIT_DISTANCE) ? 0 : kind;
+    s->distance_code = (kind == FAST_IMPLICIT_DISTANCE) ? 0 : -1;
+    s->distance_context = (int)context;
+    s->dist_htree_index = s->dist_context_map_slice[context];
+    s->copy_length = (int)copy;
+  }
+  s->meta_block_remaining_len = (int)(
+      metablock_end - (size_t)(out - ringbuffer) - insert);
+  goto save_common;
 
 save_state:
+  s->meta_block_remaining_len = (int)(
+      metablock_end - (size_t)(out - ringbuffer));
+
+save_common:
+  if (max_distance != max_backward_distance) {
+    max_distance = BROTLI_MIN(
+        size_t, (size_t)(out - ringbuffer), max_backward_distance);
+  }
   s->br.val_ = val;
   s->br.bit_pos_ = bit_pos & 0xFF;
   s->br.next_in = next_in;
-  s->pos = (int)pos;
-  s->meta_block_remaining_len = (int)remaining;
+  s->pos = (int)(out - ringbuffer);
   s->block_length[0] = literals_left;
   s->block_length[1] = commands_left;
   s->block_length[2] = distances_left;
@@ -402,6 +665,31 @@ save_state:
   return result;
 }
 
+static BROTLI_NOINLINE FastLoopExit ProcessCommandsFastDefault(
+    BrotliDecoderState* s, int* insert_length) {
+  return ProcessCommandsFastInternal(s, insert_length, 0);
+}
+
+#if BROTLI_BMI2_DISPATCH
+static BROTLI_NOINLINE BROTLI_TARGET_BMI2
+FastLoopExit ProcessCommandsFastBmi2(
+    BrotliDecoderState* s, int* insert_length) {
+  return ProcessCommandsFastInternal(s, insert_length, 1);
+}
+#endif
+
+static BROTLI_INLINE FastLoopExit ProcessCommandsFast(
+    BrotliDecoderState* s, int* insert_length) {
+#if BROTLI_BMI2_DISPATCH
+  if (BROTLI_HAS_BMI2()) {
+    return ProcessCommandsFastBmi2(s, insert_length);
+  }
+#endif
+  return ProcessCommandsFastDefault(s, insert_length);
+}
+
+#undef FAST_LOW_BITS
 #undef FAST_READ_SYMBOL
+#undef FAST_READ_SYMBOL_AT
 #undef FAST_DROP
 #undef FAST_REFILL

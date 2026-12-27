@@ -455,10 +455,10 @@ emit_remainder:
   }
 }
 
-static void StoreCommands(BrotliTwoPassArena* s,
-                          const uint8_t* literals, const size_t num_literals,
-                          const uint32_t* commands, const size_t num_commands,
-                          size_t* storage_ix, uint8_t* storage) {
+static BROTLI_INLINE void StoreCommandsInternal(
+    BrotliTwoPassArena* s, const uint8_t* literals, const size_t
+    num_literals, const uint32_t* commands, const size_t num_commands,
+    size_t* storage_ix, uint8_t* storage) {
   static const BROTLI_MODEL("small") uint32_t kNumExtraBits[128] = {
       0,  0,  0,  0,  0,  0,  1,  1,  2,  2,  3,  3,  4,  4,  5,  5,
       6,  7,  8,  9,  10, 12, 14, 24, 0,  0,  0,  0,  0,  0,  0,  0,
@@ -475,6 +475,7 @@ static void StoreCommands(BrotliTwoPassArena* s,
   };
 
   size_t i;
+  BrotliBitWriter w;
   memset(s->lit_histo, 0, sizeof(s->lit_histo));
   /* TODO(eustas): is that necessary? */
   memset(s->cmd_depth, 0, sizeof(s->cmd_depth));
@@ -499,22 +500,57 @@ static void StoreCommands(BrotliTwoPassArena* s,
   s->cmd_histo[84] += 1;
   BuildAndStoreCommandPrefixCode(s, storage_ix, storage);
 
+  w = BrotliBitWriterInit(*storage_ix, storage);
   for (i = 0; i < num_commands; ++i) {
     const uint32_t cmd = commands[i];
     const uint32_t code = cmd & 0xFF;
     const uint32_t extra = cmd >> 8;
     BROTLI_DCHECK(code < 128);
     /* At most 15 + 24 bits. */
-    BrotliWriteBits((size_t)s->cmd_depth[code] + kNumExtraBits[code],
-        s->cmd_bits[code] | ((uint64_t)extra << s->cmd_depth[code]),
-        storage_ix, storage);
+    BrotliBitWriterPut(&w, s->cmd_depth[code], s->cmd_bits[code]);
+    BrotliBitWriterPut(&w, kNumExtraBits[code], extra);
+    BrotliBitWriterFlush(&w);
     if (code < 24) {
       const uint32_t insert = kInsertOffset[code] + extra;
-      BrotliWriteSymbols(literals, insert, s->lit_depth, s->lit_bits,
-                         storage_ix, storage);
+      BrotliBitWriterPutSymbols(
+          &w, literals, insert, s->lit_depth, s->lit_bits);
       literals += insert;
     }
   }
+  *storage_ix = BrotliBitWriterFinish(&w, storage);
+}
+
+static BROTLI_NOINLINE void StoreCommandsDefault(
+    BrotliTwoPassArena* s, const uint8_t* literals, const size_t
+    num_literals, const uint32_t* commands, const size_t num_commands,
+    size_t* storage_ix, uint8_t* storage) {
+  StoreCommandsInternal(
+      s, literals, num_literals, commands, num_commands, storage_ix, storage);
+}
+
+#if BROTLI_BMI2_DISPATCH
+static BROTLI_NOINLINE BROTLI_TARGET_BMI2 void StoreCommandsBmi2(
+    BrotliTwoPassArena* s, const uint8_t* literals, const size_t
+    num_literals, const uint32_t* commands, const size_t num_commands,
+    size_t* storage_ix, uint8_t* storage) {
+  StoreCommandsInternal(
+      s, literals, num_literals, commands, num_commands, storage_ix, storage);
+}
+#endif
+
+static void StoreCommands(
+    BrotliTwoPassArena* s, const uint8_t* literals, const size_t
+    num_literals, const uint32_t* commands, const size_t num_commands,
+    size_t* storage_ix, uint8_t* storage) {
+#if BROTLI_BMI2_DISPATCH
+  if (BROTLI_HAS_BMI2()) {
+    StoreCommandsBmi2(
+        s, literals, num_literals, commands, num_commands, storage_ix, storage);
+    return;
+  }
+#endif
+  StoreCommandsDefault(
+      s, literals, num_literals, commands, num_commands, storage_ix, storage);
 }
 
 /* Acceptable loss for uncompressible speedup is 2% */

@@ -5,15 +5,14 @@
    See file LICENSE for detail or copy at https://opensource.org/licenses/MIT
 */
 
-/* template parameters: EXPORT_FN, FN */
+/* template parameters: EXPORT_FN, FN, SPLIT_BY_BLOCK_BITS, SPLIT_BY_TAGS */
 
-static BROTLI_NOINLINE void EXPORT_FN(CreateBackwardReferences)(
-    size_t num_bytes, size_t position,
+static BROTLI_INLINE void EXPORT_FN(CreateBackwardReferencesImpl)(
+    HASHER()* BROTLI_RESTRICT privat, size_t num_bytes, size_t position,
     const uint8_t* ringbuffer, size_t ringbuffer_mask,
     ContextLut literal_context_lut, const BrotliEncoderParams* params,
     Hasher* hasher, int* dist_cache, size_t* last_insert_len,
     Command* commands, size_t* num_commands, size_t* num_literals) {
-  HASHER()* privat = &hasher->privat.FN(_);
   /* Set maximum distance, see section 9.1. of the spec. */
   const size_t max_backward_limit = BROTLI_MAX_BACKWARD_LIMIT(params->lgwin);
   const size_t position_offset = params->stream_offset;
@@ -325,3 +324,78 @@ static BROTLI_NOINLINE void EXPORT_FN(CreateBackwardReferences)(
   *last_insert_len = insert_length;
   *num_commands += (size_t)(commands - orig_commands);
 }
+
+#define BROTLI_CALL_IMPL(P) EXPORT_FN(CreateBackwardReferencesImpl)(         \
+    (P), num_bytes, position, ringbuffer, ringbuffer_mask,                   \
+    literal_context_lut, params, hasher, dist_cache, last_insert_len,        \
+    commands, num_commands, num_literals)
+
+#if SPLIT_BY_BLOCK_BITS
+/* Private copy of the hasher with sizes known at compile time. Besides that,
+   compiler sees that writes to the tables do not change the hasher. */
+#if SPLIT_BY_TAGS
+#define BROTLI_CALL_FOR_TAGS                                                 \
+  if (privat.use_tags_) {                                                    \
+    privat.use_tags_ = BROTLI_TRUE;                                          \
+    BROTLI_CALL_IMPL(&privat);                                               \
+    return;                                                                  \
+  }                                                                          \
+  privat.use_tags_ = BROTLI_FALSE;
+#else
+#define BROTLI_CALL_FOR_TAGS
+#endif
+#define BROTLI_DEFINE_FOR_BLOCK_BITS(BITS, DISTANCES)                         \
+static BROTLI_NOINLINE void EXPORT_FN(CreateBackwardReferencesB ## BITS ## _)( \
+    size_t num_bytes, size_t position,                                       \
+    const uint8_t* ringbuffer, size_t ringbuffer_mask,                       \
+    ContextLut literal_context_lut, const BrotliEncoderParams* params,       \
+    Hasher* hasher, int* dist_cache, size_t* last_insert_len,                \
+    Command* commands, size_t* num_commands, size_t* num_literals) {         \
+  HASHER() privat = hasher->privat.FN(_);                                    \
+  privat.block_bits_ = BITS;                                                 \
+  privat.block_size_ = (size_t)1 << BITS;                                    \
+  privat.block_mask_ = (1u << BITS) - 1;                                     \
+  privat.num_last_distances_to_check_ = DISTANCES;                           \
+  BROTLI_CALL_FOR_TAGS                                                       \
+  BROTLI_CALL_IMPL(&privat);                                                 \
+}
+BROTLI_DEFINE_FOR_BLOCK_BITS(4, 4)
+BROTLI_DEFINE_FOR_BLOCK_BITS(5, 4)
+BROTLI_DEFINE_FOR_BLOCK_BITS(6, 10)
+BROTLI_DEFINE_FOR_BLOCK_BITS(7, 10)
+BROTLI_DEFINE_FOR_BLOCK_BITS(8, 16)
+#undef BROTLI_DEFINE_FOR_BLOCK_BITS
+#undef BROTLI_CALL_FOR_TAGS
+#endif
+
+static BROTLI_NOINLINE void EXPORT_FN(CreateBackwardReferences)(
+    size_t num_bytes, size_t position,
+    const uint8_t* ringbuffer, size_t ringbuffer_mask,
+    ContextLut literal_context_lut, const BrotliEncoderParams* params,
+    Hasher* hasher, int* dist_cache, size_t* last_insert_len,
+    Command* commands, size_t* num_commands, size_t* num_literals) {
+#if SPLIT_BY_TAGS
+  FN(UpdateTags)(&hasher->privat.FN(_), ringbuffer, ringbuffer_mask, num_bytes,
+      position);
+#endif
+#if SPLIT_BY_BLOCK_BITS
+#define BROTLI_CASE(BITS, DISTANCES)                                         \
+  if (hasher->privat.FN(_).block_bits_ == BITS &&                            \
+      hasher->privat.FN(_).num_last_distances_to_check_ == DISTANCES) {      \
+    EXPORT_FN(CreateBackwardReferencesB ## BITS ## _)(                       \
+        num_bytes, position, ringbuffer, ringbuffer_mask,                    \
+        literal_context_lut, params, hasher, dist_cache, last_insert_len,    \
+        commands, num_commands, num_literals);                               \
+    return;                                                                  \
+  }
+  BROTLI_CASE(4, 4)
+  BROTLI_CASE(5, 4)
+  BROTLI_CASE(6, 10)
+  BROTLI_CASE(7, 10)
+  BROTLI_CASE(8, 16)
+#undef BROTLI_CASE
+#endif
+  BROTLI_CALL_IMPL(&hasher->privat.FN(_));
+}
+
+#undef BROTLI_CALL_IMPL

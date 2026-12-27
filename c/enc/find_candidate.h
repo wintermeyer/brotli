@@ -11,6 +11,18 @@
 
 #include "common/platform.h"
 
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
+    BROTLI_LITTLE_ENDIAN && BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
+#include <arm_neon.h>
+#define BROTLI_TAG_SCAN 1
+#elif defined(BROTLI_TARGET_SSE2) && BROTLI_64_BITS && \
+    BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
+#include <emmintrin.h>
+#define BROTLI_TAG_SCAN 1
+#else
+#define BROTLI_TAG_SCAN 0
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif
@@ -51,6 +63,69 @@ static BROTLI_INLINE size_t FindNextCandidate(
   }
   return down;
 }
+
+#if BROTLI_TAG_SCAN
+/* Bit i of the result is set if tags[i] == tag. */
+static BROTLI_INLINE uint64_t TagMask64(const uint8_t* tags, uint8_t tag) {
+#if defined(BROTLI_TARGET_NEON)
+  static const uint8_t kBit[16] = {
+      1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+  const uint8x16_t bit = vld1q_u8(kBit);
+  const uint8x16_t t = vdupq_n_u8(tag);
+#define BROTLI_TAGS_16(I) \
+  vandq_u8(bit, vceqq_u8(vld1q_u8(tags + 16 * (I)), t))
+  uint8x16_t sum = vpaddq_u8(vpaddq_u8(BROTLI_TAGS_16(0), BROTLI_TAGS_16(1)),
+                             vpaddq_u8(BROTLI_TAGS_16(2), BROTLI_TAGS_16(3)));
+#undef BROTLI_TAGS_16
+  sum = vpaddq_u8(sum, sum);
+  return vgetq_lane_u64(vreinterpretq_u64_u8(sum), 0);
+#else
+  const __m128i t = _mm_set1_epi8((char)tag);
+#define BROTLI_TAGS_16(I)                                                   \
+  ((uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(t, _mm_loadu_si128( \
+      (const __m128i*)(const void*)(tags + 16 * (I))))) << (16 * (I)))
+  return BROTLI_TAGS_16(0) | BROTLI_TAGS_16(1) | BROTLI_TAGS_16(2) |
+      BROTLI_TAGS_16(3);
+#undef BROTLI_TAGS_16
+#endif
+}
+
+typedef struct TagScan {
+  uint64_t matches;  /* tags of the current 64 items that are still to visit */
+  size_t base;       /* the first of those items */
+} TagScan;
+
+/* Same as FindNextCandidate, but does not touch items with other tags.
+   |scan| has to be {0, (|it| + 63) & ~63} initially, and |it| the same in all
+   calls. REQUIRES: size of the bucket is a multiple of 64. */
+static BROTLI_INLINE size_t FindNextTaggedCandidate(
+    TagScan* scan, const uint8_t* BROTLI_RESTRICT tags, uint8_t tag,
+    const uint32_t* BROTLI_RESTRICT bucket, size_t it, size_t down,
+    size_t block_mask, const uint8_t* BROTLI_RESTRICT tail, uint32_t tail4,
+    uint32_t mask, uint32_t min_pos) {
+  uint64_t matches = scan->matches;
+  size_t base = scan->base;
+  for (;;) {
+    const uint32_t* BROTLI_RESTRICT items = bucket + (base & block_mask);
+    while (matches != 0) {
+      const size_t bit = 63u ^ (size_t)__builtin_clzll(matches);
+      const uint32_t pos = items[bit];
+      matches ^= (uint64_t)1 << bit;
+      if (BROTLI_PREDICT_FALSE(pos < min_pos)) return down;
+      if (BrotliUnalignedRead32(tail + (pos & mask)) == tail4) {
+        scan->matches = matches;
+        scan->base = base;
+        return base + bit + 1;
+      }
+    }
+    if (base <= down) return down;
+    base -= 64;
+    matches = TagMask64(tags + (base & block_mask), tag);
+    if (it - base < 64) matches &= ((uint64_t)1 << (it - base)) - 1;
+    if (base < down) matches &= ~(uint64_t)0 << (down - base);
+  }
+}
+#endif  /* BROTLI_TAG_SCAN */
 
 #if defined(__cplusplus) || defined(c_plusplus)
 }  /* extern "C" */

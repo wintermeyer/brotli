@@ -12,16 +12,14 @@ Fork of `google/brotli` with a faster C encoder and decoder. Vanilla is commit
 
   ```
   tests/perf/verify.sh
-  tests/perf/remote.sh user@host verify.sh
-  tests/perf/compare.sh
-  tests/perf/web.sh
-  tests/perf/remote.sh user@host compare.sh
-  tests/perf/remote.sh user@host web.sh
+  tests/perf/remote.sh <user@host> <remote-dir> verify
+  tests/perf/compare.sh <corpus-dir>
+  tests/perf/remote.sh <user@host> <remote-dir> <remote-corpus-dir>
   tests/perf/update_readme.py
   ```
 
-- `README.md` starts with a summary for readers without technical knowledge: plain
-  words, no jargon, bars instead of MB/s. The detailed tables come after it.
+- `README.md` starts in plain words, then gain tables in percent for every level and
+  CPU. No MB/s, no bars.
 - No misleading numbers: an outlier must not carry an average. Say what was left out
   and why.
 - Never type benchmark numbers by hand. The script writes them.

@@ -27,28 +27,52 @@ static double T(void) {
   clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
   return t.tv_sec + 1e-9 * t.tv_nsec;
 }
+typedef uint8_t (*UpdateCostsFn)(size_t, const double*, double, double*,
+                                 double*, uint8_t*);
+static uint8_t CostsC(size_t n, const double* i, double b, double* m, double* c,
+                      uint8_t* s) {
+  return UpdateCostsC(n, i, b, m, c, s);
+}
+static uint8_t Costs(size_t n, const double* i, double b, double* m, double* c,
+                     uint8_t* s) {
+  return UpdateCosts(n, i, b, m, c, s);
+}
+#if BROTLI_UPDATE_COSTS_AVX2
+static BROTLI_TARGET_AVX2 uint8_t CostsAvx2(size_t n, const double* i, double b,
+                                            double* m, double* c, uint8_t* s) {
+  return UpdateCostsAvx2(n, i, b, m, c, s);
+}
+#endif
+static UpdateCostsFn BestCosts(void) {
+#if BROTLI_UPDATE_COSTS_AVX2
+  if (BROTLI_HAS_AVX2()) return CostsAvx2;
+#endif
+  return Costs;
+}
 int main(void) {
   long n = 0;
   for (int t = 0; t < 300000; t++) {
     size_t h = 1 + R() % 100, s = (h + 7) & ~7u;
-    double ic[104], a[104], b[104];
+    double ic[104], a[104], b[104], ma = 1e99, mb;
     uint8_t sa[13], sb[13];
+    UpdateCostsFn f = t & 1 ? Costs : BestCosts();
     for (size_t i = 0; i < s; i++) {
       ic[i] = i < h ? (R() % 5 ? (R() % 4000) / 256.0 : (R() % 3)) : 1e99;
-      a[i] = b[i] = (i < h || 1) ? (R() % 3 ? (R() % 9000) / 321.0 : 0) : 0;
+      a[i] = b[i] = i < h ? (R() % 3 ? (R() % 9000) / 321.0 : 3) : 1e99;
+      if (a[i] < ma) ma = a[i];
     }
-    for (size_t i = h; i < s; i++) a[i] = b[i] = 0;
+    mb = ma;
     double c = (R() % 8000) / 300.0 + .1;
     memset(sa, 0, 13);
     memset(sb, 0, 13);
-    uint8_t x = UpdateCostsC(h, ic, c, a, sa), y = UpdateCosts(h, ic, c, b, sb);
+    uint8_t x = CostsC(h, ic, c, &ma, a, sa), y = f(h, ic, c, &mb, b, sb);
     /* padding bits of signal are never read */
     if (h & 7) {
       uint8_t m = (1u << (h & 7)) - 1;
       sa[h >> 3] &= m;
       sb[h >> 3] &= m;
     }
-    if (x != y || memcmp(a, b, h * 8) || memcmp(sa, sb, 13)) {
+    if (x != y || ma != mb || memcmp(a, b, h * 8) || memcmp(sa, sb, 13)) {
       printf("UpdateCosts FAIL h=%zu\n", h);
       return 1;
     }
@@ -127,9 +151,10 @@ int main(void) {
   }
 #endif
   {
-    double ic[104], a[104];
+    double ic[104], a[104], m = 0;
     uint8_t s[13];
     uint32_t d[64];
+    UpdateCostsFn best = BestCosts();
     volatile uint64_t k = 0;
     int N = 2000000;
     for (int i = 0; i < 104; i++) {
@@ -138,9 +163,9 @@ int main(void) {
     }
     for (int i = 0; i < 64; i++) d[i] = R() % 2;
     double t0 = T();
-    for (int i = 0; i < N; i++) k += UpdateCostsC(100, ic, 28.1, a, s);
+    for (int i = 0; i < N; i++) k += CostsC(100, ic, 28.1, &m, a, s);
     double t1 = T();
-    for (int i = 0; i < N; i++) k += UpdateCosts(100, ic, 28.1, a, s);
+    for (int i = 0; i < N; i++) k += best(100, ic, 28.1, &m, a, s);
     double t2 = T();
     for (int i = 0; i < N; i++) {
       d[i & 63] ^= 1;

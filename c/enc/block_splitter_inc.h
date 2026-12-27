@@ -60,6 +60,51 @@ static void FN(RefineEntropyCodes)(const DataType* data, size_t length,
   }
 }
 
+/* The main loop of FindBlocks. */
+#define BROTLI_FILL_BLOCK_IDS(UPDATE_COSTS)                                   \
+  const size_t bitmap_len = (num_histograms + 7) >> 3;                       \
+  const size_t stride = bitmap_len << 3;                                     \
+  double min_cost = 0.0;                                                     \
+  size_t i;                                                                  \
+  /* There is nothing before the first symbol, so nothing to complete. */    \
+  memcpy(cost, &insert_cost[data[0] * stride], sizeof(cost[0]) * stride);    \
+  min_cost = cost[0];                                                        \
+  for (i = 1; i < num_histograms; ++i) {                                     \
+    min_cost = BROTLI_MIN(double, min_cost, cost[i]);                        \
+  }                                                                          \
+  for (i = 0; i < length; ++i) {                                             \
+    static const size_t prologue_length = 2000;                              \
+    static const double multiplier = 0.07 / 2000;                            \
+    double block_switch_cost = block_switch_bitcost;                         \
+    /* What is added after the last symbol is not used. */                   \
+    const size_t next = i + 1 < length ? data[i + 1] : 0;                    \
+    /* More blocks for the beginning. */                                     \
+    if (i < prologue_length) {                                               \
+      block_switch_cost *= 0.77 + multiplier * (double)i;                    \
+    }                                                                        \
+    block_id[i] = UPDATE_COSTS(num_histograms, &insert_cost[next * stride],  \
+        block_switch_cost, &min_cost, cost, &switch_signal[i * bitmap_len]); \
+  }
+
+static BROTLI_NOINLINE void FN(FillBlockIds)(
+    const DataType* data, const size_t length,
+    const double block_switch_bitcost, const size_t num_histograms,
+    const double* insert_cost, double* cost, uint8_t* switch_signal,
+    uint8_t* block_id) {
+  BROTLI_FILL_BLOCK_IDS(UpdateCosts)
+}
+
+#if BROTLI_UPDATE_COSTS_AVX2
+static BROTLI_NOINLINE BROTLI_TARGET_AVX2 void FN(FillBlockIdsAvx2)(
+    const DataType* data, const size_t length,
+    const double block_switch_bitcost, const size_t num_histograms,
+    const double* insert_cost, double* cost, uint8_t* switch_signal,
+    uint8_t* block_id) {
+  BROTLI_FILL_BLOCK_IDS(UpdateCostsAvx2)
+}
+#endif
+#undef BROTLI_FILL_BLOCK_IDS
+
 /* Assigns a block id from the range [0, num_histograms) to each data element
    in data[0..length) and fills in block_id[0..length) with the assigned values.
    Returns the number of blocks, i.e. one plus the number of block switches. */
@@ -119,19 +164,14 @@ static size_t FN(FindBlocks)(const DataType* data, const size_t length,
      position. This difference is capped at the block switch cost, and if it
      reaches block switch cost, it means that when we trace back from the last
      position, we need to switch here. */
-  memset(cost, 0, sizeof(cost[0]) * stride);
-  for (byte_ix = 0; byte_ix < length; ++byte_ix) {
-    static const size_t prologue_length = 2000;
-    static const double multiplier = 0.07 / 2000;
-    double block_switch_cost = block_switch_bitcost;
-    /* More blocks for the beginning. */
-    if (byte_ix < prologue_length) {
-      block_switch_cost *= 0.77 + multiplier * (double)byte_ix;
-    }
-    block_id[byte_ix] = UpdateCosts(num_histograms,
-        &insert_cost[data[byte_ix] * stride], block_switch_cost, cost,
-        &switch_signal[byte_ix * bitmap_len]);
-  }
+#if BROTLI_UPDATE_COSTS_AVX2
+  if (BROTLI_HAS_AVX2()) {
+    FN(FillBlockIdsAvx2)(data, length, block_switch_bitcost, num_histograms,
+        insert_cost, cost, switch_signal, block_id);
+  } else
+#endif
+  FN(FillBlockIds)(data, length, block_switch_bitcost, num_histograms,
+      insert_cost, cost, switch_signal, block_id);
 
   byte_ix = length - 1;
   {  /* Trace back from the last position and switch at the marked places. */

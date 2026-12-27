@@ -2035,6 +2035,15 @@ static const uint8_t kOverlapShuffle[16][16] = {
 static const uint8_t kOverlapStep[16] = {
   0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15
 };
+#else
+/* Multiplication replicates the lowest (index) bytes all over the word. */
+static const uint64_t kOverlapFactor[8] = {
+  0, 0x0101010101010101u, 0x0001000100010001u, 0x0001000001000001u,
+  0x0000000100000001u, 0x0000010000000001u, 0x0001000000000001u,
+  0x0100000000000001u
+};
+/* Largest multiple of index that fits word. */
+static const uint8_t kOverlapStep8[8] = {0, 8, 8, 6, 8, 5, 6, 7};
 #endif
 #include "command_loop_inc.h"  /* NOLINT(build/include) */
 #endif  /* BROTLI_FAST_COMMAND_LOOP */
@@ -2082,9 +2091,6 @@ CommandBegin:
       case FAST_LOOP_COMMAND_INNER: goto CommandInner;
       case FAST_LOOP_POST_DECODE_LITERALS: goto CommandPostDecodeLiterals;
       case FAST_LOOP_POST_DECODE_DISTANCE: goto CommandPostDecodeDistance;
-      case FAST_LOOP_METABLOCK_DONE:
-        s->state = BROTLI_STATE_METABLOCK_DONE;
-        goto saveStateAndReturn;
       case FAST_LOOP_COMMAND_BEGIN: break;
     }
   }
@@ -2891,6 +2897,12 @@ BrotliDecoderResult BrotliDecoderDecompressStream(
           break;
         }
         CalculateDistanceLut(s);
+#if BROTLI_FAST_COMMAND_LOOP
+        if (!PrepareFastCommandLoop(s)) {
+          result = BROTLI_FAILURE(BROTLI_DECODER_ERROR_ALLOC_TREE_GROUPS);
+          break;
+        }
+#endif
         s->state = BROTLI_STATE_COMMAND_BEGIN;
       /* Fall through. */
 
