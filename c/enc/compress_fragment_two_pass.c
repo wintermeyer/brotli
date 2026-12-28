@@ -223,10 +223,47 @@ static void BrotliStoreMetaBlockHeader(
   BrotliWriteBits(1, (uint64_t)is_uncompressed, storage_ix, storage);
 }
 
+/* Puts "ip" and some positions before it (the end of the last copy) into
+   "table". Returns the previous position with the hash of "ip" and sets
+   "bytes" to at least "min_match" bytes at "ip". Used before the output of the
+   last copy, so that the next candidate is loaded meanwhile. "offset" is the
+   one whose hash is taken for ip - 1 if min_match == 4. */
+static BROTLI_INLINE const uint8_t* UpdateTable(
+    const uint8_t* ip, const uint8_t* base_ip, int* table, size_t shift,
+    size_t min_match, size_t offset, uint64_t* bytes) {
+  const int pos = (int)(ip - base_ip);
+  const uint8_t* candidate;
+  uint64_t input_bytes;
+  uint32_t cur_hash;
+  if (min_match == 4) {
+    input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 3);
+    cur_hash = HashBytesAtOffset(input_bytes, 3, shift, min_match);
+    table[HashBytesAtOffset(input_bytes, 0, shift, min_match)] = pos - 3;
+    table[HashBytesAtOffset(input_bytes, 1, shift, min_match)] = pos - 2;
+    table[HashBytesAtOffset(input_bytes, offset, shift, min_match)] = pos - 1;
+    *bytes = input_bytes >> 24;
+  } else {
+    input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 5);
+    table[HashBytesAtOffset(input_bytes, 0, shift, min_match)] = pos - 5;
+    table[HashBytesAtOffset(input_bytes, 1, shift, min_match)] = pos - 4;
+    table[HashBytesAtOffset(input_bytes, 2, shift, min_match)] = pos - 3;
+    input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 2);
+    cur_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
+    table[HashBytesAtOffset(input_bytes, 0, shift, min_match)] = pos - 2;
+    table[HashBytesAtOffset(input_bytes, 1, shift, min_match)] = pos - 1;
+    *bytes = input_bytes >> 16;
+  }
+  candidate = base_ip + table[cur_hash];
+  table[cur_hash] = pos;
+  PREFETCH_L1(candidate);
+  return candidate;
+}
+
 /* The search loop keeps the loaded bytes for the next step, handles the first
-   32 positions separately and prefetches the table. Ideas: google/brotli pull
-   request #1641. The hash of ip - 1 after a match with min_match == 4 differs
-   from that pull request on purpose: a fix would change the output. */
+   32 positions separately and prefetches the table. The table is updated before
+   the output of a copy. Ideas: google/brotli pull request #1641. The hash of
+   ip - 1 after a match with min_match == 4 differs from that pull request on
+   purpose: a fix would change the output. */
 static BROTLI_INLINE void CreateCommands(const uint8_t* input,
     size_t block_size, size_t input_size, const uint8_t* base_ip, int* table,
     size_t table_bits, size_t min_match,
@@ -342,13 +379,20 @@ match_found:
         /* We have a 6-byte match at ip, and we need to emit bytes in
            [next_emit, ip). */
         const uint8_t* base = ip;
-        size_t matched = min_match + FindMatchLengthWithLimit(
+        size_t matched = min_match + FindShortMatchLength(
             candidate + min_match, ip + min_match,
             (size_t)(ip_end - ip) - min_match);
         int distance = (int)(base - candidate);  /* > 0 */
         int insert = (int)(base - next_emit);
         ip += matched;
         BROTLI_DCHECK(0 == memcmp(base, candidate, matched));
+        /* We could immediately start working at ip now, but to improve
+           compression we first update "table" with the hashes of some positions
+           within the last copy. */
+        if (BROTLI_PREDICT_TRUE(ip < ip_limit)) {
+          candidate = UpdateTable(
+              ip, base_ip, table, shift, min_match, 0, &cur_bytes);
+        }
         EmitInsertLen((uint32_t)insert, commands);
         BROTLI_LOG(("[CompressFragment] pos = %d insert = %d copy = %d\n",
                     (int)(next_emit - base_ip), insert, 2));
@@ -377,42 +421,6 @@ match_found:
         if (BROTLI_PREDICT_FALSE(ip >= ip_limit)) {
           goto emit_remainder;
         }
-        {
-          /* We could immediately start working at ip now, but to improve
-             compression we first update "table" with the hashes of some
-             positions within the last copy. */
-          uint64_t input_bytes;
-          uint32_t cur_hash;
-          uint32_t prev_hash;
-          if (min_match == 4) {
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 3);
-            cur_hash = HashBytesAtOffset(input_bytes, 3, shift, min_match);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 3);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 2);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 1);
-          } else {
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 5);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 5);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 4);
-            prev_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 3);
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 2);
-            cur_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 2);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 1);
-          }
-
-          candidate = base_ip + table[cur_hash];
-          table[cur_hash] = (int)(ip - base_ip);
-          cur_bytes = input_bytes >> (min_match == 4 ? 24 : 16);
-        }
       }
 
       while (ip - candidate <= MAX_DISTANCE &&
@@ -420,12 +428,19 @@ match_found:
         /* We have a 6-byte match at ip, and no need to emit any
            literal bytes prior to ip. */
         const uint8_t* base = ip;
-        size_t matched = min_match + FindMatchLengthWithLimit(
+        size_t matched = min_match + FindShortMatchLength(
             candidate + min_match, ip + min_match,
             (size_t)(ip_end - ip) - min_match);
         ip += matched;
         last_distance = (int)(base - candidate);  /* > 0 */
         BROTLI_DCHECK(0 == memcmp(base, candidate, matched));
+        /* We could immediately start working at ip now, but to improve
+           compression we first update "table" with the hashes of some positions
+           within the last copy. */
+        if (BROTLI_PREDICT_TRUE(ip < ip_limit)) {
+          candidate = UpdateTable(
+              ip, base_ip, table, shift, min_match, 2, &cur_bytes);
+        }
         EmitCopyLen(matched, commands);
         EmitDistance((uint32_t)last_distance, commands);
         BROTLI_LOG(("[CompressFragment] pos = %d insert = %d copy = %d\n"
@@ -436,42 +451,6 @@ match_found:
         next_emit = ip;
         if (BROTLI_PREDICT_FALSE(ip >= ip_limit)) {
           goto emit_remainder;
-        }
-        {
-          /* We could immediately start working at ip now, but to improve
-             compression we first update "table" with the hashes of some
-             positions within the last copy. */
-          uint64_t input_bytes;
-          uint32_t cur_hash;
-          uint32_t prev_hash;
-          if (min_match == 4) {
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 3);
-            cur_hash = HashBytesAtOffset(input_bytes, 3, shift, min_match);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 3);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 2);
-            prev_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 1);
-          } else {
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 5);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 5);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 4);
-            prev_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 3);
-            input_bytes = BROTLI_UNALIGNED_LOAD64LE(ip - 2);
-            cur_hash = HashBytesAtOffset(input_bytes, 2, shift, min_match);
-            prev_hash = HashBytesAtOffset(input_bytes, 0, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 2);
-            prev_hash = HashBytesAtOffset(input_bytes, 1, shift, min_match);
-            table[prev_hash] = (int)(ip - base_ip - 1);
-          }
-
-          candidate = base_ip + table[cur_hash];
-          table[cur_hash] = (int)(ip - base_ip);
-          cur_bytes = input_bytes >> (min_match == 4 ? 24 : 16);
         }
       }
 
@@ -567,7 +546,7 @@ static BROTLI_INLINE void StoreCommandsInternal(
     BrotliBitWriterFlush(&w);
     if (code < 24) {
       const uint32_t insert = kInsertOffset[code] + extra;
-      BrotliBitWriterPutSymbols(
+      BrotliBitWriterPutShortSymbols(
           &w, literals, insert, s->lit_depth, s->lit_bits);
       literals += insert;
     }

@@ -132,7 +132,7 @@ static BROTLI_INLINE void BrotliBitWriterPutSymbols(
   }
 }
 
-/* Same as BrotliBitWriterPutSymbols, but REQUIRES: depth[x] <= 8.
+/* Same as BrotliBitWriterPutSymbols, but REQUIRES: depth[x] <= 14.
    Idea of 4 symbols per flush: google/brotli pull request #1641. */
 static BROTLI_INLINE void BrotliBitWriterPutShortSymbols(
     BrotliBitWriter* w, const uint8_t* BROTLI_RESTRICT symbols, size_t len,

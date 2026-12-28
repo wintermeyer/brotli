@@ -182,6 +182,11 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
     PREFETCH_L1(&buckets[next_key]);
     PREFETCH_L1(&buckets[(next_key + 16) & BUCKET_MASK]);
   }
+  if (BUCKET_SWEEP <= 2 && !BROTLI_UNALIGNED_SLOW) {
+    /* Small table: it is in the cache, but the next candidate may be not. */
+    const size_t next_key = FN(HashBytes)(&data[cur_ix_masked + 1]);
+    PREFETCH_L1(&data[buckets[next_key] & (uint32_t)ring_buffer_mask]);
+  }
   if (prev_ix < cur_ix && cached_backward <= max_backward) {
     prev_ix &= (uint32_t)ring_buffer_mask;
     if (BROTLI_MIGHT_MATCH(prev_ix)) {

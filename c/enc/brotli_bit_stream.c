@@ -1241,18 +1241,31 @@ static BROTLI_INLINE void StoreDataWithHuffmanCodesInternal(const uint8_t* input
   size_t pos = start_pos;
   size_t i;
   BrotliBitWriter w = BrotliBitWriterInit(*storage_ix, storage);
+  uint8_t max_lit_depth = 0;
+  for (i = 0; i < BROTLI_NUM_LITERAL_SYMBOLS; ++i) {
+    max_lit_depth = BROTLI_MAX(uint8_t, max_lit_depth, lit_depth[i]);
+  }
   for (i = 0; i < n_commands; ++i) {
     const Command cmd = commands[i];
     const size_t cmd_code = cmd.cmd_prefix_;
     size_t todo = cmd.insert_len_;
     BrotliBitWriterPut(&w, cmd_depth[cmd_code], cmd_bits[cmd_code]);
-    BrotliBitWriterFlush(&w);
+    /* Shorter lengths have at most 10 + 10 extra bits. */
+    if (BROTLI_PREDICT_FALSE(
+        todo >= 2114 || CommandCopyLenCode(&cmd) >= 2118)) {
+      BrotliBitWriterFlush(&w);
+    }
     PutCommandExtra(&w, &cmd);
     BrotliBitWriterFlush(&w);
     while (todo != 0) {
       const size_t from = pos & mask;
       const size_t len = BROTLI_MIN(size_t, todo, mask + 1 - from);
-      BrotliBitWriterPutSymbols(&w, &input[from], len, lit_depth, lit_bits);
+      if (BROTLI_PREDICT_TRUE(max_lit_depth <= 14)) {
+        BrotliBitWriterPutShortSymbols(
+            &w, &input[from], len, lit_depth, lit_bits);
+      } else {
+        BrotliBitWriterPutSymbols(&w, &input[from], len, lit_depth, lit_bits);
+      }
       pos += len;
       todo -= len;
     }
