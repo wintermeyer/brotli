@@ -147,6 +147,7 @@ static BROTLI_INLINE size_t ComputeDistanceCode(size_t distance,
 #define ENABLE_COMPOUND_DICTIONARY 0
 #define SPLIT_BY_BLOCK_BITS 0
 #define SPLIT_BY_TAGS 0
+#define PLAIN_LOOP 1
 
 #define HASHER() H2
 /* NOLINTNEXTLINE(build/include) */
@@ -185,6 +186,9 @@ static BROTLI_INLINE size_t ComputeDistanceCode(size_t distance,
 #define SPLIT_BY_BLOCK_BITS 0
 #undef HASHER
 
+#undef PLAIN_LOOP
+#define PLAIN_LOOP 0
+
 #define HASHER() H40
 /* NOLINTNEXTLINE(build/include) */
 #include "backward_references_inc.h"
@@ -201,8 +205,12 @@ static BROTLI_INLINE size_t ComputeDistanceCode(size_t distance,
 #undef HASHER
 
 #define HASHER() H54
+#undef PLAIN_LOOP
+#define PLAIN_LOOP 1
 /* NOLINTNEXTLINE(build/include) */
 #include "backward_references_inc.h"
+#undef PLAIN_LOOP
+#define PLAIN_LOOP 0
 #undef HASHER
 
 #define HASHER() H35
@@ -305,6 +313,7 @@ static BROTLI_INLINE size_t ComputeDistanceCode(size_t distance,
 #undef PREFIX
 #undef SPLIT_BY_BLOCK_BITS
 #undef SPLIT_BY_TAGS
+#undef PLAIN_LOOP
 
 #undef EXPORT_FN
 #undef FN

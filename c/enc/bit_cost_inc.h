@@ -22,11 +22,10 @@ double FN(BrotliPopulationCostLimited)(
   size_t s[5];
   double bits = 0.0;
   size_t i;
-  BROTLI_UNUSED(limit);
   if (histogram->total_count_ == 0) {
     return kOneSymbolHistogramCost;
   }
-#if defined(BROTLI_TZCNT64)
+#if defined(BROTLI_TZCNT64) && BROTLI_NONZERO_MASK_FAST
   for (i = 0; i < data_size && count <= 4; i += 64) {
     uint64_t mask = NonZeroMask(
         &histogram->data_[i], BROTLI_MIN(size_t, data_size - i, 64));
@@ -87,7 +86,7 @@ double FN(BrotliPopulationCostLimited)(
     size_t max_depth = 1;
     uint32_t depth_histo[BROTLI_CODE_LENGTH_CODES] = { 0 };
     const double log2total = FastLog2(histogram->total_count_);
-#if defined(BROTLI_TZCNT64)
+#if defined(BROTLI_TZCNT64) && BROTLI_NONZERO_MASK_FAST
     /* The same as the other branch, but walks through non-zero items only. */
     size_t next = 0;
     size_t base;
@@ -124,7 +123,13 @@ double FN(BrotliPopulationCostLimited)(
       }
     }
 #else
+    size_t next_check = 64;
     for (i = 0; i < data_size;) {
+      if (i >= next_check) {
+        /* |bits| never decreases; the final value has at least 18 + 2 more. */
+        if (bits + 20.0 >= limit) return bits + 20.0;
+        next_check = i + 64;
+      }
       if (histogram->data_[i] > 0) {
         /* Compute -log2(P(symbol)) = -log2(count(symbol)/total_count) =
                                     = log2(total_count) - log2(count(symbol)) */

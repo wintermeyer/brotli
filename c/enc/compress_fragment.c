@@ -29,8 +29,8 @@ extern "C" {
 
 #define MAX_DISTANCE (long)BROTLI_MAX_BACKWARD_LIMIT(18)
 
-static BROTLI_INLINE uint32_t Hash(const uint8_t* p, size_t shift) {
-  const uint64_t h = (BROTLI_UNALIGNED_LOAD64LE(p) << 24) * kHashMul32;
+static BROTLI_INLINE uint32_t Hash(uint64_t v, size_t shift) {
+  const uint64_t h = (v << 24) * kHashMul32;
   return (uint32_t)(h >> shift);
 }
 
@@ -44,10 +44,9 @@ static BROTLI_INLINE uint32_t HashBytesAtOffset(
   }
 }
 
-static BROTLI_INLINE BROTLI_BOOL IsMatch(const uint8_t* p1, const uint8_t* p2) {
-  return TO_BROTLI_BOOL(
-      BrotliUnalignedRead32(p1) == BrotliUnalignedRead32(p2) &&
-      p1[4] == p2[4]);
+static BROTLI_INLINE BROTLI_BOOL IsMatch(uint64_t v, const uint8_t* p) {
+  return TO_BROTLI_BOOL((uint32_t)v == BROTLI_UNALIGNED_LOAD32LE(p) &&
+      (uint8_t)(v >> 32) == p[4]);
 }
 
 /* Builds a literal prefix code into "depths" and "bits" based on the statistics
@@ -301,11 +300,12 @@ static BROTLI_INLINE void EmitCopyLenLastDistance(size_t copylen,
   }
 }
 
-static BROTLI_INLINE void EmitDistance(size_t distance,
-                                       const uint8_t depth[128],
-                                       const uint16_t bits[128],
-                                       uint32_t histo[128],
-                                       BrotliBitWriter* w) {
+/* Puts at most 15 + 16 bits. Does not flush. */
+static BROTLI_INLINE void PutDistance(size_t distance,
+                                      const uint8_t depth[128],
+                                      const uint16_t bits[128],
+                                      uint32_t histo[128],
+                                      BrotliBitWriter* w) {
   const size_t d = distance + 3;
   const uint32_t nbits = Log2FloorNonZero(d) - 1u;
   const size_t prefix = (d >> nbits) & 1;
@@ -313,7 +313,6 @@ static BROTLI_INLINE void EmitDistance(size_t distance,
   const size_t distcode = 2 * (nbits - 1) + prefix + 80;
   BrotliBitWriterPut(w, depth[distcode], bits[distcode]);
   BrotliBitWriterPut(w, nbits, d - offset);
-  BrotliBitWriterFlush(w);
   ++histo[distcode];
 }
 
@@ -416,6 +415,9 @@ static BROTLI_MODEL("small") uint32_t kCmdHistoSeed[128] = {
   1, 1, 1, 1, 0, 0, 0, 0,
 };
 
+/* The search loop keeps the loaded bytes for the next step and prefetches the
+   table; distance and copy length are written at once. Ideas: google/brotli
+   pull request #1641. */
 static BROTLI_INLINE void BrotliCompressFragmentFastImpl(
     BrotliOnePassArena* s, const uint8_t* input, size_t input_size,
     BROTLI_BOOL is_last, int* table, size_t table_bits,
@@ -495,8 +497,10 @@ static BROTLI_INLINE void BrotliCompressFragmentFastImpl(
                                         input_size - kInputMarginBytes);
     const uint8_t* ip_limit = input + len_limit;
 
+    uint64_t next_bytes = BROTLI_UNALIGNED_LOAD64LE(++ip);
+    uint64_t cur_bytes;
     uint32_t next_hash;
-    for (next_hash = Hash(++ip, shift); ; ) {
+    for (next_hash = Hash(next_bytes, shift); ; ) {
       /* Step 1: Scan forward in the input looking for a 5-byte-long match.
          If we get close to exhausting the input then goto emit_remainder.
 
@@ -521,15 +525,18 @@ trawl:
       do {
         uint32_t hash = next_hash;
         uint32_t bytes_between_hash_lookups = skip++ >> 5;
-        BROTLI_DCHECK(hash == Hash(next_ip, shift));
+        BROTLI_DCHECK(hash == Hash(next_bytes, shift));
         ip = next_ip;
+        cur_bytes = next_bytes;
         next_ip = ip + bytes_between_hash_lookups;
         if (BROTLI_PREDICT_FALSE(next_ip > ip_limit)) {
           goto emit_remainder;
         }
-        next_hash = Hash(next_ip, shift);
+        next_bytes = BROTLI_UNALIGNED_LOAD64LE(next_ip);
+        next_hash = Hash(next_bytes, shift);
+        if (table_bits == 15) PREFETCH_L1(&table[next_hash]);
         candidate = ip - last_distance;
-        if (IsMatch(ip, candidate)) {
+        if (IsMatch(cur_bytes, candidate)) {
           if (BROTLI_PREDICT_TRUE(candidate < ip)) {
             table[hash] = (int)(ip - base_ip);
             break;
@@ -540,7 +547,7 @@ trawl:
         BROTLI_DCHECK(candidate < ip);
 
         table[hash] = (int)(ip - base_ip);
-      } while (BROTLI_PREDICT_TRUE(!IsMatch(ip, candidate)));
+      } while (BROTLI_PREDICT_TRUE(!IsMatch(cur_bytes, candidate)));
 
       /* Check copy distance. If candidate is not feasible, continue search.
          Checking is done outside of hot loop to reduce overhead. */
@@ -576,16 +583,17 @@ trawl:
         } else {
           EmitLongInsertLen(insert, cmd_depth, cmd_bits, cmd_histo, &w);
         }
-        BrotliBitWriterPutSymbols(&w, next_emit, insert, lit_depth, lit_bits);
+        BrotliBitWriterPutShortSymbols(
+            &w, next_emit, insert, lit_depth, lit_bits);
         if (distance == last_distance) {
           BrotliBitWriterPut(&w, cmd_depth[64], cmd_bits[64]);
-          BrotliBitWriterFlush(&w);
           ++cmd_histo[64];
         } else {
-          EmitDistance((size_t)distance, cmd_depth, cmd_bits,
-                       cmd_histo, &w);
+          PutDistance((size_t)distance, cmd_depth, cmd_bits, cmd_histo, &w);
           last_distance = distance;
         }
+        /* A short copy takes at most 15 + 4 bits. */
+        if (matched >= 72) BrotliBitWriterFlush(&w);
         EmitCopyLenLastDistance(matched, cmd_depth, cmd_bits, cmd_histo, &w);
         BROTLI_LOG(("[CompressFragment] pos = %d distance = %d\n"
                     "[CompressFragment] pos = %d insert = %d copy = %d\n"
@@ -613,10 +621,11 @@ trawl:
 
           candidate = base_ip + table[cur_hash];
           table[cur_hash] = (int)(ip - base_ip);
+          cur_bytes = input_bytes >> 24;
         }
       }
 
-      while (IsMatch(ip, candidate)) {
+      while (IsMatch(cur_bytes, candidate)) {
         /* We have a 5-byte match at ip, and no need to emit any literal bytes
            prior to ip. */
         const uint8_t* base = ip;
@@ -627,8 +636,8 @@ trawl:
         last_distance = (int)(base - candidate);  /* > 0 */
         BROTLI_DCHECK(0 == memcmp(base, candidate, matched));
         EmitCopyLen(matched, cmd_depth, cmd_bits, cmd_histo, &w);
-        EmitDistance((size_t)last_distance, cmd_depth, cmd_bits,
-                     cmd_histo, &w);
+        PutDistance((size_t)last_distance, cmd_depth, cmd_bits, cmd_histo, &w);
+        BrotliBitWriterFlush(&w);
         BROTLI_LOG(("[CompressFragment] pos = %d insert = %d copy = %d\n"
                     "[CompressFragment] pos = %d distance = %d\n",
                     (int)(base - base_ip), 0, (int)matched,
@@ -653,10 +662,12 @@ trawl:
 
           candidate = base_ip + table[cur_hash];
           table[cur_hash] = (int)(ip - base_ip);
+          cur_bytes = input_bytes >> 24;
         }
       }
 
-      next_hash = Hash(++ip, shift);
+      next_bytes = BROTLI_UNALIGNED_LOAD64LE(++ip);
+      next_hash = Hash(next_bytes, shift);
     }
   }
 
@@ -688,7 +699,8 @@ trawl:
                 (int)(next_emit - base_ip), (unsigned long)insert, 2));
     if (BROTLI_PREDICT_TRUE(insert < 6210)) {
       EmitInsertLen(insert, cmd_depth, cmd_bits, cmd_histo, &w);
-      BrotliBitWriterPutSymbols(&w, next_emit, insert, lit_depth, lit_bits);
+      BrotliBitWriterPutShortSymbols(
+          &w, next_emit, insert, lit_depth, lit_bits);
       *storage_ix = BrotliBitWriterFinish(&w, storage);
     } else if (ShouldUseUncompressedMode(metablock_start, next_emit, insert,
                                          literal_ratio)) {
@@ -696,7 +708,8 @@ trawl:
                                 storage_ix, storage);
     } else {
       EmitLongInsertLen(insert, cmd_depth, cmd_bits, cmd_histo, &w);
-      BrotliBitWriterPutSymbols(&w, next_emit, insert, lit_depth, lit_bits);
+      BrotliBitWriterPutShortSymbols(
+          &w, next_emit, insert, lit_depth, lit_bits);
       *storage_ix = BrotliBitWriterFinish(&w, storage);
     }
   }

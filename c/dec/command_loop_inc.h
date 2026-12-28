@@ -30,6 +30,19 @@ typedef enum {
   bit_pos |= 56;                                                 \
 }
 
+/* Makes |N| bits available, or 56 if |N| is greater. The refill has almost no
+   latency, so a test costs more than it saves, unless the load is slow.
+   FAST_REFILL_REST is for rare cases that need more than was asked for. */
+#if BROTLI_UNALIGNED_SLOW
+#define FAST_REFILL_FOR(N) { if ((bit_pos & 0xFF) < (N)) FAST_REFILL(); }
+#define FAST_REFILL_REST() FAST_REFILL()
+#else
+#define FAST_REFILL_FOR(N) FAST_REFILL()
+#define FAST_REFILL_REST()
+#endif
+/* The longest code and the index that is looked up next. */
+#define FAST_LITERAL_BITS_AND_INDEX (15 + 11)
+
 /* Unlike BitMask, supports up to 63 bits. Without BMI2 a load is faster than a
    variable shift. */
 #if defined(BROTLI_TARGET_X64) && !defined(__BMI2__)
@@ -53,16 +66,21 @@ static const uint64_t kFastMask[64] = {
 
 /* Decodes symbol with the original tables. |E| gets a table entry: length in
    bits 0..7, value in bits 16..31. Consumes up to 15 bits. */
+#if BROTLI_UNALIGNED_SLOW
+#define FAST_LOAD_CODE(P) ((P)->bits | ((uint32_t)(P)->value << 16))
+#else
+#define FAST_LOAD_CODE(P) BrotliUnalignedRead32(P)
+#endif
 #define FAST_READ_SYMBOL(E, TABLE) \
   FAST_READ_SYMBOL_AT(E, (TABLE) + (val & HUFFMAN_TABLE_MASK))
 #define FAST_READ_SYMBOL_AT(E, ENTRY) {                                 \
   const HuffmanCode* table_ = (ENTRY);                                  \
-  E = BrotliUnalignedRead32(table_);                                    \
+  E = FAST_LOAD_CODE(table_);                                           \
   if (BROTLI_PREDICT_FALSE((E & 0xFF) > HUFFMAN_TABLE_BITS)) {          \
     const brotli_reg_t nbits_ = (E & 0xFF) - HUFFMAN_TABLE_BITS;        \
     FAST_DROP(HUFFMAN_TABLE_BITS);                                      \
     table_ += (E >> 16) + (val & BitMask(nbits_));                      \
-    E = BrotliUnalignedRead32(table_);                                  \
+    E = FAST_LOAD_CODE(table_);                                         \
   }                                                                     \
   FAST_DROP((brotli_reg_t)E);                                           \
 }
@@ -255,6 +273,9 @@ static BROTLI_BOOL PrepareFastCommandLoop(BrotliDecoderState* s) {
 static BROTLI_INLINE void FastCopy16(uint8_t* dst, const uint8_t* src) {
 #if defined(BROTLI_TARGET_NEON)
   vst1q_u8(dst, vld1q_u8(src));
+#elif BROTLI_UNALIGNED_SLOW
+  /* Byte by byte, without assembling words. Regions do not overlap. */
+  memcpy(dst, src, 16);
 #else
   uint64_t a = BrotliUnalignedRead64(src);
   uint64_t b = BrotliUnalignedRead64(src + 8);
@@ -263,6 +284,24 @@ static BROTLI_INLINE void FastCopy16(uint8_t* dst, const uint8_t* src) {
 #endif
 }
 
+#if BROTLI_UNALIGNED_SLOW
+/* See below. */
+static BROTLI_INLINE void FastCopyMatch(
+    uint8_t* dst, const uint8_t* src, size_t distance, size_t len) {
+  uint8_t* const end = dst + len;
+  if (distance >= 16) {
+    do {
+      FastCopy16(dst, src);
+      dst += 16;
+      src += 16;
+    } while (dst < end);
+  } else {
+    do {
+      *dst++ = *src++;
+    } while (dst < end);
+  }
+}
+#else
 /* Copies |len| > 0 bytes from |dst - distance|, regions may overlap. Writes up
    to 15 bytes past the end: distance never exceeds window size - 16, so those
    bytes are never referenced. */
@@ -318,6 +357,7 @@ static BROTLI_INLINE void FastCopyMatch(
   }
 #endif
 }
+#endif  /* BROTLI_UNALIGNED_SLOW */
 
 /* Only the plain RFC 7932 dictionary is served by the fast loop. */
 static BROTLI_INLINE BROTLI_BOOL HasOnlyBuiltInDictionary(
@@ -480,7 +520,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
     /* From here up to the distance (excluding literals) at most 63 bits are
        consumed before the last refill, i.e. less than 24 bytes are accessed. */
     entry = commands[val & command_mask];
-    FAST_REFILL();
+    FAST_REFILL_FOR((uint8_t)entry + 11u);
     --commands_left;
     kind = (uint32_t)entry >> 24;
     if (BROTLI_PREDICT_TRUE(kind != FAST_RARE)) {
@@ -492,6 +532,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
     } else {
       CmdLutElement cmd;
       uint32_t symbol;
+      FAST_REFILL_REST();
       FAST_READ_SYMBOL(symbol, s->htree_command);
       cmd = kCmdLut[symbol >> 16];
       insert = cmd.insert_len_offset +
@@ -520,8 +561,8 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
         /* Refill on every step looks wasteful, but it costs almost no latency
            and leaves just one hard-to-predict branch per run. */
         do {
-          literal = BrotliUnalignedRead32(literals + (val & literal_mask));
-          FAST_REFILL();
+          literal = FAST_LOAD_CODE(literals + (val & literal_mask));
+          FAST_REFILL_FOR(FAST_LITERAL_BITS_AND_INDEX);
           if (BROTLI_PREDICT_FALSE((literal & 0xFF) > literal_bits)) {
             FAST_READ_SYMBOL(literal, s->literal_htree);
           } else {
@@ -535,7 +576,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
         do {
           const HuffmanCode* htree = context_htrees[context_lookup[p1] | c2] +
               (val & HUFFMAN_TABLE_MASK);
-          FAST_REFILL();
+          FAST_REFILL_FOR(FAST_LITERAL_BITS_AND_INDEX);
           c2 = context_lookup[256 + p1];
           FAST_READ_SYMBOL_AT(literal, htree);
           p1 = (literal >> 16) & 0xFF;
@@ -556,7 +597,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
         goto save_command;
       }
       entry = distances[kind][val & HUFFMAN_TABLE_MASK];
-      FAST_REFILL();
+      FAST_REFILL_FOR((uint8_t)entry + 11u);
       code = (entry >> 16) & 0xFF;
       if (BROTLI_PREDICT_TRUE(code == 0)) {
         code = BROTLI_NUM_DISTANCE_SHORT_CODES;
@@ -567,6 +608,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
       } else {
         if (code == FAST_RARE) {
           uint32_t symbol;
+          FAST_REFILL_REST();
           FAST_READ_SYMBOL(symbol, s->distance_hgroup.htrees[
               s->dist_context_map_slice[kind]]);
           code = symbol >> 16;
@@ -689,7 +731,11 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFast(
 }
 
 #undef FAST_LOW_BITS
+#undef FAST_LOAD_CODE
 #undef FAST_READ_SYMBOL
 #undef FAST_READ_SYMBOL_AT
 #undef FAST_DROP
+#undef FAST_LITERAL_BITS_AND_INDEX
+#undef FAST_REFILL_REST
+#undef FAST_REFILL_FOR
 #undef FAST_REFILL

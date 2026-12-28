@@ -304,7 +304,7 @@ static BROTLI_INLINE float ZopfliCostModelGetMinCostCmd(
 #define BROTLI_HQ_SSE2 0
 #endif
 
-#if BROTLI_HQ_NEON || BROTLI_HQ_SSE2
+#if BROTLI_HQ_NEON || BROTLI_HQ_SSE2 || BROTLI_BYTES_IN_WORD
 #define BROTLI_SHORT_CODE_FILTER 1
 static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
     const uint8_t* ringbuffer, const size_t ringbuffer_mask,
@@ -318,7 +318,7 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
   static const uint8_t kShuffle[16] = {
       3, 11, 7, 15, 4, 2, 5, 1, 6, 0, 12, 10, 13, 9, 14, 8};
 #else
-  /* Inverse; there is no arbitrary shuffle in SSE2. */
+  /* Inverse; there is no arbitrary shuffle in SSE2 and in plain C. */
   static const uint8_t kCode[16] = {
       9, 7, 5, 0, 4, 6, 8, 2, 15, 13, 11, 1, 10, 12, 14, 3};
 #endif
@@ -354,12 +354,21 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
         vshrn_n_u16(vreinterpretq_u16_u8(bytes), 4)), 0);
 #else
     const uint8_t current = tail[cur_ix & ringbuffer_mask];
+    uint64_t result = 0;
+    uint32_t bits;
+#if BROTLI_HQ_SSE2
     const __m128i bytes = _mm_unpacklo_epi64(
         _mm_loadl_epi64((const __m128i*)(const void*)(tail + p0 - 3)),
         _mm_loadl_epi64((const __m128i*)(const void*)(tail + p1 - 3)));
-    uint32_t bits = (uint32_t)_mm_movemask_epi8(
-        _mm_cmpeq_epi8(bytes, _mm_set1_epi8((char)current))) & 0x7F7Fu;
-    uint64_t result = 0;
+    bits = (uint32_t)_mm_movemask_epi8(
+        _mm_cmpeq_epi8(bytes, _mm_set1_epi8((char)current)));
+#else
+    const uint64_t pattern = BROTLI_SPLAT_BYTE(current);
+    bits = BrotliZeroByteMask(BrotliUnalignedRead64(tail + p0 - 3) ^ pattern);
+    bits |= BrotliZeroByteMask(
+        BrotliUnalignedRead64(tail + p1 - 3) ^ pattern) << 8;
+#endif
+    bits &= 0x7F7Fu;
     bits |= (uint32_t)(tail[p2] == current) << 7;
     bits |= (uint32_t)(tail[p3] == current) << 15;
     for (; bits != 0; bits &= bits - 1) {

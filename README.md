@@ -14,39 +14,39 @@ first, then unpacking of what that level packed.
 <!-- benchmark:begin (tests/perf/update_readme.py) -->
 | Packing | Apple M4 | Intel Xeon E3-1270 v6 | Intel Xeon Gold 6346 | AMD EPYC 9254 |
 |---|--:|--:|--:|--:|
-| Level 0 | +7 % | +11 % | +10 % | +10 % |
-| Level 1 | +24 % | +7 % | +12 % | +15 % |
-| Level 2 | +10 % | +4 % | +5 % | +6 % |
-| Level 3 | +18 % | +5 % | +7 % | +8 % |
-| Level 4 | +16 % | +10 % | +15 % | +9 % |
-| Level 5 | +17 % | +18 % | +17 % | +18 % |
-| Level 6 | +14 % | +17 % | +24 % | +17 % |
-| Level 7 | +39 % | +45 % | +50 % | +35 % |
-| Level 8 | +44 % | +42 % | +53 % | +45 % |
-| Level 9 | +43 % | +43 % | +55 % | +48 % |
-| Level 10 | +50 % | +34 % | +37 % | +41 % |
-| Level 11 | +96 % | +72 % | +76 % | +75 % |
-| **in the middle** | **+21 %** | **+17 %** | **+20 %** | **+17 %** |
-| **least** | **+7 %** | **+4 %** | **+5 %** | **+6 %** |
-| **most** | **+96 %** | **+72 %** | **+76 %** | **+75 %** |
+| Level 0 | +8 % | +14 % | +15 % | +15 % |
+| Level 1 | +33 % | +11 % | +14 % | +19 % |
+| Level 2 | +22 % | +10 % | +10 % | +14 % |
+| Level 3 | +21 % | +10 % | +12 % | +14 % |
+| Level 4 | +20 % | +12 % | +18 % | +13 % |
+| Level 5 | +17 % | +18 % | +20 % | +18 % |
+| Level 6 | +15 % | +15 % | +19 % | +17 % |
+| Level 7 | +40 % | +46 % | +53 % | +44 % |
+| Level 8 | +45 % | +43 % | +59 % | +53 % |
+| Level 9 | +46 % | +41 % | +50 % | +49 % |
+| Level 10 | +49 % | +34 % | +41 % | +45 % |
+| Level 11 | +95 % | +72 % | +79 % | +79 % |
+| **in the middle** | **+27 %** | **+16 %** | **+19 %** | **+18 %** |
+| **least** | **+8 %** | **+10 %** | **+10 %** | **+13 %** |
+| **most** | **+95 %** | **+72 %** | **+79 %** | **+79 %** |
 
 | Unpacking | Apple M4 | Intel Xeon E3-1270 v6 | Intel Xeon Gold 6346 | AMD EPYC 9254 |
 |---|--:|--:|--:|--:|
-| Level 0 | +100 % | +59 % | +66 % | +58 % |
-| Level 1 | +95 % | +60 % | +67 % | +60 % |
-| Level 2 | +88 % | +53 % | +60 % | +55 % |
+| Level 0 | +99 % | +59 % | +69 % | +58 % |
+| Level 1 | +95 % | +60 % | +66 % | +60 % |
+| Level 2 | +88 % | +53 % | +59 % | +56 % |
 | Level 3 | +88 % | +53 % | +60 % | +56 % |
-| Level 4 | +70 % | +45 % | +44 % | +45 % |
-| Level 5 | +76 % | +47 % | +49 % | +45 % |
-| Level 6 | +77 % | +47 % | +49 % | +43 % |
-| Level 7 | +77 % | +46 % | +52 % | +45 % |
-| Level 8 | +77 % | +47 % | +47 % | +47 % |
-| Level 9 | +77 % | +48 % | +46 % | +47 % |
-| Level 10 | +26 % | +27 % | +25 % | +19 % |
-| Level 11 | +32 % | +27 % | +31 % | +21 % |
-| **in the middle** | **+77 %** | **+47 %** | **+49 %** | **+46 %** |
-| **least** | **+26 %** | **+27 %** | **+25 %** | **+19 %** |
-| **most** | **+100 %** | **+60 %** | **+67 %** | **+60 %** |
+| Level 4 | +70 % | +46 % | +48 % | +46 % |
+| Level 5 | +76 % | +47 % | +52 % | +46 % |
+| Level 6 | +77 % | +47 % | +50 % | +46 % |
+| Level 7 | +76 % | +46 % | +49 % | +47 % |
+| Level 8 | +77 % | +47 % | +48 % | +47 % |
+| Level 9 | +77 % | +49 % | +51 % | +48 % |
+| Level 10 | +26 % | +27 % | +26 % | +19 % |
+| Level 11 | +32 % | +28 % | +29 % | +22 % |
+| **in the middle** | **+77 %** | **+47 %** | **+50 %** | **+47 %** |
+| **least** | **+26 %** | **+27 %** | **+26 %** | **+19 %** |
+| **most** | **+99 %** | **+60 %** | **+69 %** | **+60 %** |
 <!-- benchmark:end -->
 
 The benchmark packs and unpacks the 12 files of the
@@ -62,6 +62,17 @@ Gold 6346 and the EPYC 9254 run other jobs at the same time, so their speed
 moves between runs. Original and new take turns within one run, which keeps the
 comparison fair. The scripts in [tests/perf](tests/perf) measure this, write
 the tables and check that the output is byte-identical.
+
+Most of the gain is plain C, so processors without hand-tuned code, such as
+RISC-V, get faster too. ARM and x86-64 use their vector instructions on top of
+that; the tables show both together. RISC-V was checked in an emulator only: the
+output is byte-identical, the speed on real hardware is not measured.
+
+Some ideas for levels 0 to 9 come from two open pull requests by the Brotli
+team at Google: [#1639](https://github.com/google/brotli/pull/1639) and
+[#1641](https://github.com/google/brotli/pull/1641), both under the MIT license.
+Comments in the code mark the places. The parts that change the output were left
+out.
 
 Everything below is the README of the original.
 

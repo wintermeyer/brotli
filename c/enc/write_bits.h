@@ -132,6 +132,28 @@ static BROTLI_INLINE void BrotliBitWriterPutSymbols(
   }
 }
 
+/* Same as BrotliBitWriterPutSymbols, but REQUIRES: depth[x] <= 8.
+   Idea of 4 symbols per flush: google/brotli pull request #1641. */
+static BROTLI_INLINE void BrotliBitWriterPutShortSymbols(
+    BrotliBitWriter* w, const uint8_t* BROTLI_RESTRICT symbols, size_t len,
+    const uint8_t* BROTLI_RESTRICT depth,
+    const uint16_t* BROTLI_RESTRICT bits) {
+  for (; len >= 4; len -= 4) {
+    BrotliBitWriterPut(w, depth[symbols[0]], bits[symbols[0]]);
+    BrotliBitWriterPut(w, depth[symbols[1]], bits[symbols[1]]);
+    BrotliBitWriterPut(w, depth[symbols[2]], bits[symbols[2]]);
+    BrotliBitWriterPut(w, depth[symbols[3]], bits[symbols[3]]);
+    BrotliBitWriterFlush(w);
+    symbols += 4;
+  }
+  if (len != 0) {
+    BrotliBitWriterPut(w, depth[symbols[0]], bits[symbols[0]]);
+    if (len >= 2) BrotliBitWriterPut(w, depth[symbols[1]], bits[symbols[1]]);
+    if (len == 3) BrotliBitWriterPut(w, depth[symbols[2]], bits[symbols[2]]);
+    BrotliBitWriterFlush(w);
+  }
+}
+
 static BROTLI_INLINE void BrotliWriteBitsPrepareStorage(
     size_t pos, uint8_t* array) {
   BROTLI_LOG(("WriteBitsPrepareStorage            %10d\n", (int)pos));

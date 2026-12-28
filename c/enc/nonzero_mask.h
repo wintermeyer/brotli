@@ -23,6 +23,13 @@
 #include <emmintrin.h>
 #endif
 
+/* Without vectors it is faster to look at the items one by one. */
+#if BROTLI_NONZERO_MASK_NEON || defined(BROTLI_TARGET_SSE2)
+#define BROTLI_NONZERO_MASK_FAST 1
+#else
+#define BROTLI_NONZERO_MASK_FAST 0
+#endif
+
 #if defined(__cplusplus) || defined(c_plusplus)
 extern "C" {
 #endif

@@ -1,5 +1,6 @@
-/* Checks SIMD kernels against C references with random data (like "checkasm"
-   in ffmpeg does), and measures them. Without SIMD C is compared to itself.
+/* Checks SIMD kernels and their fast plain C versions against simple C
+   references with random data (like "checkasm" in ffmpeg does), and measures
+   them. Built with BROTLI_BUILD_NO_SIMD, it measures plain C.
    Rewritten functions are checked against those of the baseline. */
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 
 #include "enc/block_splitter.c"
 #include "enc/entropy_encode.h"
+#include "enc/find_candidate.h"
 #include "enc/hash.h"
 #include "enc/nonzero_mask.h"
 static uint64_t rs = 99;
@@ -37,6 +39,14 @@ static uint8_t Costs(size_t n, const double* i, double b, double* m, double* c,
                      uint8_t* s) {
   return UpdateCosts(n, i, b, m, c, s);
 }
+#if defined(BROTLI_TZCNT64)
+static uint8_t CostsUnrolled(size_t n, const double* i, double b, double* m,
+                             double* c, uint8_t* s) {
+  return UpdateCostsUnrolled(n, i, b, m, c, s);
+}
+#else
+#define CostsUnrolled Costs
+#endif
 #if BROTLI_UPDATE_COSTS_AVX2
 static BROTLI_TARGET_AVX2 uint8_t CostsAvx2(size_t n, const double* i, double b,
                                             double* m, double* c, uint8_t* s) {
@@ -55,7 +65,8 @@ int main(void) {
     size_t h = 1 + R() % 100, s = (h + 7) & ~7u;
     double ic[104], a[104], b[104], ma = 1e99, mb;
     uint8_t sa[13], sb[13];
-    UpdateCostsFn f = t & 1 ? Costs : BestCosts();
+    UpdateCostsFn f = t % 3 == 0 ? Costs : t % 3 == 1 ? CostsUnrolled
+                                                      : BestCosts();
     for (size_t i = 0; i < s; i++) {
       ic[i] = i < h ? (R() % 5 ? (R() % 4000) / 256.0 : (R() % 3)) : 1e99;
       a[i] = b[i] = i < h ? (R() % 3 ? (R() % 9000) / 321.0 : 3) : 1e99;
@@ -147,6 +158,34 @@ int main(void) {
       puts("SM FAIL");
       return 1;
     }
+#if BROTLI_BYTES_IN_WORD
+    if (ShortMatchMaskC(d + 64, mb) != r) {
+      puts("SM C FAIL");
+      return 1;
+    }
+#endif
+    n++;
+  }
+#endif
+#if BROTLI_TAG_SCAN
+  for (int t = 0; t < 300000; t++) {
+    uint8_t d[64], tag = (uint8_t)R();
+    uint64_t r = 0;
+    /* Neighbours of the tag and bytes with the highest bit are the hard ones. */
+    for (int i = 0; i < 64; i++) {
+      d[i] = R() % 3 ? (uint8_t)(tag + R() % 3 - 1) : (uint8_t)(tag ^ 0x80);
+      if (d[i] == tag) r |= 1ull << i;
+    }
+    if (TagMask64(d, tag) != r) {
+      puts("TAG FAIL");
+      return 1;
+    }
+#if BROTLI_BYTES_IN_WORD
+    if (TagMask64C(d, tag) != r) {
+      puts("TAG C FAIL");
+      return 1;
+    }
+#endif
     n++;
   }
 #endif

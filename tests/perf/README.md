@@ -25,6 +25,8 @@ tests/perf/remote.sh <user@host> <remote-dir> verify
 ```
 
 `verify.sh` compares digests of output and errors across builds (original, new,
-portable, 32-bit code path, ASan + UBSan), including corrupted streams. It also
-checks SIMD kernels against their C versions and the Huffman set-up against the
-original. `x86.sh` does the same as x86-64 Linux on a Mac with Apple silicon.
+plain C without SIMD, the same for slow unaligned loads, 32-bit code path, ASan +
+UBSan), including corrupted streams. It also checks SIMD kernels and their plain
+C versions against simple references and the Huffman set-up against the original.
+`BROTLI_BUILD_NO_SIMD` selects plain C, `BROTLI_BUILD_SLOW_UNALIGNED` the slow
+loads. `x86.sh` does the same as x86-64 Linux on a Mac with Apple silicon.

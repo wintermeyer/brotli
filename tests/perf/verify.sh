@@ -5,9 +5,17 @@
 fetch_base
 build base "$OUT/src-base" -O2
 build new "$ROOT" -O2
-build portable "$ROOT" -O2 -DBROTLI_BUILD_PORTABLE
+# What targets without SIMD kernels get, with fast and with slow unaligned loads.
+build plain "$ROOT" -O2 -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_NO_RBIT
+build slow "$ROOT" -O2 -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_SLOW_UNALIGNED
 build 32bit "$ROOT" -O2 -DBROTLI_BUILD_32_BIT
-build san "$ROOT" -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+# shellcheck disable=SC2086
+{
+  build san "$ROOT" $SAN
+  build sanplain "$ROOT" $SAN -DBROTLI_BUILD_NO_SIMD
+  build sanslow "$ROOT" $SAN -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_SLOW_UNALIGNED
+}
 make_corpus
 cd "$OUT/corpus"
 
@@ -25,6 +33,12 @@ done
 "$CC" -O2 -I"$ROOT/c/include" -I"$ROOT/c" "$HERE/kernels.c" $OBJ \
     "$OUT/base-entropy_encode.o" -lm -o "$OUT/kernels"
 "$OUT/kernels"
+OBJ=$(ls "$OUT"/obj-plain/*.o | grep -v enc-block_splitter.c.o)
+# shellcheck disable=SC2086
+"$CC" -O2 -DBROTLI_BUILD_NO_SIMD -I"$ROOT/c/include" -I"$ROOT/c" \
+    "$HERE/kernels.c" $OBJ "$OUT/base-entropy_encode.o" -lm \
+    -o "$OUT/kernels-plain"
+"$OUT/kernels-plain"
 
 FILES="lcet10.txt mapsdatazrh exe csource Decode.java"
 rm -f "$OUT"/log-*
@@ -48,14 +62,14 @@ check() {
     failed=1
   fi
 }
-ALL="base new portable 32bit san"
+ALL="base new plain slow 32bit san sanplain sanslow"
 check small "$ALL" small 1
 # shellcheck disable=SC2086
 {
-  check files "base new" files 1 $FILES
+  check files "base new plain slow" files 1 $FILES
   check files-short "$ALL" files 6 $FILES
   check dict "$ALL" dict 1 $FILES
-  check fuzz1 "base new" fuzz 1 1 $FILES
+  check fuzz1 "base new plain slow" fuzz 1 1 $FILES
   check fuzz2 "$ALL" fuzz 4 2 $FILES
 }
 exit $failed

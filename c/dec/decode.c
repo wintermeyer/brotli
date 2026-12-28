@@ -2035,7 +2035,7 @@ static const uint8_t kOverlapShuffle[16][16] = {
 static const uint8_t kOverlapStep[16] = {
   0, 16, 16, 15, 16, 15, 12, 14, 16, 9, 10, 11, 12, 13, 14, 15
 };
-#else
+#elif !BROTLI_UNALIGNED_SLOW
 /* Multiplication replicates the lowest (index) bytes all over the word. */
 static const uint64_t kOverlapFactor[8] = {
   0, 0x0101010101010101u, 0x0001000100010001u, 0x0001000001000001u,

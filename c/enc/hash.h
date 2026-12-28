@@ -289,12 +289,30 @@ static BROTLI_INLINE size_t BackwardMatchLengthCode(const BackwardMatch* self) {
 
 #define EXPAND_CAT(a, b) CAT(a, b)
 #define CAT(a, b) a ## b
-#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
-    BROTLI_LITTLE_ENDIAN && BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
-#define BROTLI_SHORT_MATCH_MASK 1
 /* Looks for 2-byte matches at distances [1..|max_backward|), |max_backward| is
    either 16 or 64. Match at distance D is denoted by bit 64 - D.
    REQUIRES: 64 bytes before |s| are accessible. */
+#if BROTLI_BYTES_IN_WORD
+static BROTLI_INLINE uint64_t ShortMatchMaskC(
+    const uint8_t* s, size_t max_backward) {
+  const uint64_t b0 = BROTLI_SPLAT_BYTE(s[0]);
+  const uint64_t b1 = BROTLI_SPLAT_BYTE(s[1]);
+  uint64_t result = 0;
+  size_t i;
+  for (i = 64 - max_backward; i < 64; i += 8) {
+    const uint8_t* p = s + i - 64;
+    /* A byte is 0 if both bytes of the pair match. */
+    const uint64_t x = (BrotliUnalignedRead64(p) ^ b0) |
+                       (BrotliUnalignedRead64(p + 1) ^ b1);
+    result |= (uint64_t)BrotliZeroByteMask(x) << i;
+  }
+  return result & ~((uint64_t)1 << (64 - max_backward));
+}
+#endif
+
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
+    BROTLI_LITTLE_ENDIAN && BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
+#define BROTLI_SHORT_MATCH_MASK 1
 static BROTLI_INLINE uint64_t ShortMatchMask(
     const uint8_t* s, size_t max_backward) {
   static const uint8_t kBit[16] = {
@@ -320,7 +338,6 @@ static BROTLI_INLINE uint64_t ShortMatchMask(
 }
 #elif defined(BROTLI_TARGET_SSE2)
 #define BROTLI_SHORT_MATCH_MASK 1
-/* See above. */
 static BROTLI_INLINE uint64_t ShortMatchMask(
     const uint8_t* s, size_t max_backward) {
   const __m128i b0 = _mm_set1_epi8((char)s[0]);
@@ -337,6 +354,9 @@ static BROTLI_INLINE uint64_t ShortMatchMask(
   }
   return result & ~((uint64_t)1 << (64 - max_backward));
 }
+#elif BROTLI_BYTES_IN_WORD
+#define BROTLI_SHORT_MATCH_MASK 1
+#define ShortMatchMask ShortMatchMaskC
 #else
 #define BROTLI_SHORT_MATCH_MASK 0
 #endif

@@ -115,6 +115,62 @@ static BROTLI_INLINE uint8_t UpdateCostsC(size_t num_histograms,
   return (uint8_t)best;
 }
 
+/* Same as above, but has no unpredictable branches, and the minimum is not one
+   long chain of dependent operations. */
+#if defined(BROTLI_TZCNT64)
+#if defined(BROTLI_TARGET_RISCV64) && \
+    BROTLI_GNUC_HAS_BUILTIN(__builtin_fmin, 3, 4, 0)
+/* There is an instruction for that, but no conditional move. */
+#define BROTLI_MIN_COST(A, B) __builtin_fmin((A), (B))
+#else
+#define BROTLI_MIN_COST(A, B) ((A) < (B) ? (A) : (B))
+#endif
+BROTLI_UNUSED_FUNCTION uint8_t UpdateCostsUnrolled(size_t num_histograms,
+    const double* BROTLI_RESTRICT insert_cost, double block_switch_cost,
+    double* BROTLI_RESTRICT min_cost, double* BROTLI_RESTRICT cost,
+    uint8_t* BROTLI_RESTRICT signal) {
+  const double previous_min = *min_cost;
+  double m0 = 1e99;
+  double m1 = 1e99;
+  double m2 = 1e99;
+  double m3 = 1e99;
+  size_t best = 0;
+  uint32_t zeros = 0;
+  size_t k;
+#define BROTLI_UPDATE_COST(I, M) {                                    \
+    double c = cost[k + (I)] - previous_min;                          \
+    s |= (uint32_t)(c >= block_switch_cost) << (I);                   \
+    z |= (uint32_t)(c == 0.0) << (I);                                 \
+    c = BROTLI_MIN_COST(c, block_switch_cost) + insert_cost[k + (I)]; \
+    cost[k + (I)] = c;                                                \
+    M = BROTLI_MIN_COST(c, M);                                        \
+  }
+  for (k = 0; k < num_histograms; k += 8) {
+    uint32_t s = 0;
+    uint32_t z = 0;
+    BROTLI_UPDATE_COST(0, m0)
+    BROTLI_UPDATE_COST(1, m1)
+    BROTLI_UPDATE_COST(2, m2)
+    BROTLI_UPDATE_COST(3, m3)
+    BROTLI_UPDATE_COST(4, m0)
+    BROTLI_UPDATE_COST(5, m1)
+    BROTLI_UPDATE_COST(6, m2)
+    BROTLI_UPDATE_COST(7, m3)
+    signal[k >> 3] = (uint8_t)s;
+    if (zeros == 0) {
+      zeros = z;
+      best = k;
+    }
+  }
+#undef BROTLI_UPDATE_COST
+  m0 = BROTLI_MIN_COST(m0, m1);
+  m2 = BROTLI_MIN_COST(m2, m3);
+  *min_cost = BROTLI_MIN_COST(m0, m2);
+  return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
+}
+#undef BROTLI_MIN_COST
+#endif
+
 /* Bit-exact: every item goes through the same two additions. */
 #if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
     defined(BROTLI_TZCNT64)
@@ -205,6 +261,8 @@ static BROTLI_INLINE uint8_t UpdateCosts(size_t num_histograms,
   _mm_store_sd(min_cost, _mm_min_sd(m[0], _mm_unpackhi_pd(m[0], m[0])));
   return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
 }
+#elif defined(BROTLI_TZCNT64)
+#define UpdateCosts UpdateCostsUnrolled
 #else
 #define UpdateCosts UpdateCostsC
 #endif

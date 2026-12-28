@@ -19,6 +19,8 @@
     BROTLI_GNUC_HAS_BUILTIN(__builtin_clz, 3, 4, 0)
 #include <emmintrin.h>
 #define BROTLI_TAG_SCAN 1
+#elif BROTLI_BYTES_IN_WORD
+#define BROTLI_TAG_SCAN 1
 #else
 #define BROTLI_TAG_SCAN 0
 #endif
@@ -65,9 +67,22 @@ static BROTLI_INLINE size_t FindNextCandidate(
 }
 
 #if BROTLI_TAG_SCAN
+#if BROTLI_BYTES_IN_WORD
+static BROTLI_INLINE uint64_t TagMask64C(const uint8_t* tags, uint8_t tag) {
+  const uint64_t t = BROTLI_SPLAT_BYTE(tag);
+  uint64_t result = 0;
+  size_t i;
+  for (i = 0; i < 64; i += 8) {
+    result |= (uint64_t)BrotliZeroByteMask(
+        BrotliUnalignedRead64(tags + i) ^ t) << i;
+  }
+  return result;
+}
+#endif
+
 /* Bit i of the result is set if tags[i] == tag. */
 static BROTLI_INLINE uint64_t TagMask64(const uint8_t* tags, uint8_t tag) {
-#if defined(BROTLI_TARGET_NEON)
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
   static const uint8_t kBit[16] = {
       1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
   const uint8x16_t bit = vld1q_u8(kBit);
@@ -79,7 +94,7 @@ static BROTLI_INLINE uint64_t TagMask64(const uint8_t* tags, uint8_t tag) {
 #undef BROTLI_TAGS_16
   sum = vpaddq_u8(sum, sum);
   return vgetq_lane_u64(vreinterpretq_u64_u8(sum), 0);
-#else
+#elif defined(BROTLI_TARGET_SSE2)
   const __m128i t = _mm_set1_epi8((char)tag);
 #define BROTLI_TAGS_16(I)                                                   \
   ((uint64_t)(uint32_t)_mm_movemask_epi8(_mm_cmpeq_epi8(t, _mm_loadu_si128( \
@@ -87,6 +102,8 @@ static BROTLI_INLINE uint64_t TagMask64(const uint8_t* tags, uint8_t tag) {
   return BROTLI_TAGS_16(0) | BROTLI_TAGS_16(1) | BROTLI_TAGS_16(2) |
       BROTLI_TAGS_16(3);
 #undef BROTLI_TAGS_16
+#else
+  return TagMask64C(tags, tag);
 #endif
 }
 
