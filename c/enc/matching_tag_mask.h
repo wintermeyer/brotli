@@ -36,17 +36,7 @@ static BROTLI_INLINE uint64_t GetMatchingTagMask(
   const size_t splat_char = tag * x01;
   int i = ((int)chunk_count * 16) - chunk_size;
   BROTLI_DCHECK((sizeof(size_t) == 4) || (sizeof(size_t) == 8));
-#if BROTLI_LITTLE_ENDIAN
-  const size_t extractMagic = (xFF / 0x7F) >> chunk_size;
-  do {
-      size_t chunk = BrotliUnalignedReadSizeT(&tag_bucket[i]);
-      chunk ^= splat_char;
-      chunk = (((chunk | x80) - x01) | chunk) & x80;
-      matches <<= chunk_size;
-      matches |= (chunk * extractMagic) >> shift_amount;
-      i -= chunk_size;
-  } while (i >= 0);
-#else
+#if BROTLI_BIG_ENDIAN
   const size_t msb = xFF ^ (xFF >> 1);
   const size_t extractMagic = (msb / 0x1FF) | msb;
   do {
@@ -55,6 +45,18 @@ static BROTLI_INLINE uint64_t GetMatchingTagMask(
       chunk = (((chunk | x80) - x01) | chunk) & x80;
       matches <<= chunk_size;
       matches |= ((chunk >> 7) * extractMagic) >> shift_amount;
+      i -= chunk_size;
+  } while (i >= 0);
+#else  /* Endian-neutral builds load as little-endian. */
+  const size_t extractMagic = (xFF / 0x7F) >> chunk_size;
+  do {
+      size_t chunk = (chunk_size == 8) ?
+          (size_t)BROTLI_UNALIGNED_LOAD64LE(&tag_bucket[i]) :
+          (size_t)BROTLI_UNALIGNED_LOAD32LE(&tag_bucket[i]);
+      chunk ^= splat_char;
+      chunk = (((chunk | x80) - x01) | chunk) & x80;
+      matches <<= chunk_size;
+      matches |= (chunk * extractMagic) >> shift_amount;
       i -= chunk_size;
   } while (i >= 0);
 #endif

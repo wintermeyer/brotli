@@ -2,6 +2,8 @@
      stress small <div>                all qualities, tiny / synthetic inputs
      stress files <div> file...        window sizes, postfix / direct codes
      stress dict <div> file...         raw shared dictionary
+     stress runs <div>                 few symbols, so many codes of length 0
+     stress tags <div> file...         long inputs, tiny blocks, long copies
      stress fuzz <div> <seed> file...  corrupted and truncated streams
    Greater <div> means less cases. Valid streams are checked by a roundtrip. */
 #include <brotli/decode.h>
@@ -156,6 +158,34 @@ static uint8_t* syn(int k, size_t n) {
     }
   return b;
 }
+/* Encoder with known input size and tiny flushed blocks, |cut| tells where. */
+static uint8_t* enc_cut(const uint8_t* in, size_t n, int q, int w, int lgblock,
+                        const size_t* cut, int cuts, size_t* on) {
+  BrotliEncoderState* s = BrotliEncoderCreateInstance(0, 0, 0);
+  size_t cap = n * 2 + 100000;
+  uint8_t *o = malloc(cap), *op = o;
+  size_t ao = cap, p = 0;
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_QUALITY, q);
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_LGWIN, w);
+  BrotliEncoderSetParameter(s, BROTLI_PARAM_SIZE_HINT, (uint32_t)n);
+  if (lgblock) BrotliEncoderSetParameter(s, BROTLI_PARAM_LGBLOCK, lgblock);
+  for (int i = 0; i <= cuts; i++) {
+    size_t to = i == cuts ? n : cut[i], ai = to - p;
+    const uint8_t* ip = in + p;
+    p = to;
+    do {
+      if (!BrotliEncoderCompressStream(
+              s, i == cuts ? BROTLI_OPERATION_FINISH : BROTLI_OPERATION_FLUSH,
+              &ai, &ip, &ao, &op, 0)) {
+        printf("ENCFAIL\n");
+        exit(3);
+      }
+    } while (ai || BrotliEncoderHasMoreOutput(s));
+  }
+  BrotliEncoderDestroyInstance(s);
+  *on = cap - ao;
+  return o;
+}
 int main(int c, char** v) {
   const char* m = v[1];
   int div = atoi(v[2]);
@@ -216,6 +246,81 @@ int main(int c, char** v) {
         }
       }
       free(b);
+    }
+  } else if (!strcmp(m, "runs")) {
+    for (int t = 0; t < 1200 / div; t++) {
+      size_t n = 200 + R() % 60000, i = 0;
+      uint8_t* b = malloc(n);
+      int k = R() % 5, syms = 1 + R() % 6;
+      while (i < n) {
+        size_t l = 1 + R() % 40;
+        if (k < 2) {
+          b[i++] = k == 1 && R() % 64 == 0 ? 'b' : 'a';
+        } else if (i > 100 && R() % 3) {
+          size_t d = k == 2 ? 4 : 1 + R() % 90;
+          for (; l && i < n; l--, i++) b[i] = b[i - d];
+        } else {
+          if (k == 3) l = 1;
+          for (; l && i < n; l--) b[i++] = (uint8_t)('a' + R() % syms);
+        }
+      }
+      int q = R() % 10 ? R() % 10 : 10 + R() % 2, w = 10 + R() % 15;
+      size_t zn;
+      uint8_t* z = enc(b, n, q, w, R() % 3, 1u << 30, 0, 0, 0, 0, 0, &zn);
+      h = H(h, z, zn);
+      for (int j = 0; j < 3; j++) {
+        int ok;
+        dec(z, zn, 0, j ? 1 + R() % 3000 : 1u << 30, cos[R() % 5], 0, 0, ~0ull,
+            b, n, &ok);
+        if (!ok) {
+          printf("BADR q%d w%d k%d n%zu\n", q, w, k, n);
+          return 5;
+        }
+        cnt++;
+      }
+      free(b);
+      free(z);
+    }
+  } else if (!strcmp(m, "tags")) {
+    for (int a = 3; a < c; a++) {
+      size_t fn;
+      uint8_t* f = rd(v[a], &fn);
+      for (int t = 0; t < 24 / div; t++) {
+        size_t n = 2000000 + R() % 500000, p = 1100000 + R() % 100000, i;
+        size_t cut[200], zn;
+        int cuts = 0, ok;
+        uint8_t* b = malloc(n);
+        for (i = 0; i < n; i++) b[i] = f[(i + (size_t)t * 777) % fn];
+        while (p < n - 200000 && cuts < 190) {
+          int k = 1 + R() % 4;
+          size_t at = p - 4;
+          for (int j = 0; j < k; j++) {
+            cut[cuts++] = p;
+            p += 1 + R() % 6;
+          }
+          if (R() % 3 == 0) memset(b + p, 0, R() % 150000);
+          /* The bytes at the cut occur once again later. */
+          for (i = 0; i < 30; i++) b[at + i] = (uint8_t)R();
+          for (i = 0; i < 40; i++) {
+            size_t to = p + 2000 + R() % 60000;
+            memcpy(b + to, b + at + R() % 5, 5 + R() % 10);
+          }
+          p += 70000 + R() % 100000;
+        }
+        int q = 7 + t % 3, w = 19 + R() % 6;
+        uint8_t* z = enc_cut(b, n, q, w, R() % 2 ? 16 + R() % 4 : 0, cut, cuts,
+                             &zn);
+        h = H(h, z, zn);
+        dec(z, zn, 0, 1u << 30, 1 << 20, 0, 0, ~0ull, b, n, &ok);
+        if (!ok) {
+          printf("BADT %s q%d w%d\n", v[a], q, w);
+          return 5;
+        }
+        cnt++;
+        free(b);
+        free(z);
+      }
+      free(f);
     }
   } else if (!strcmp(m, "dict")) {
     for (int a = 3; a < c; a++) {

@@ -92,13 +92,13 @@ static void FN(Prepare)(
     HashLongestMatch* BROTLI_RESTRICT self, BROTLI_BOOL one_shot,
     size_t input_size, const uint8_t* BROTLI_RESTRICT data) {
   uint16_t* BROTLI_RESTRICT num = self->num_;
+  /* Partial preparation is 100 times slower (per socket). */
+  size_t partial_prepare_threshold = self->bucket_size_ >> 6;
 #if BROTLI_TAG_SCAN
   self->use_tags_ = BROTLI_FALSE;
   self->no_tags_since_ = 0;
   self->last_position_ = 0;
 #endif
-  /* Partial preparation is 100 times slower (per socket). */
-  size_t partial_prepare_threshold = self->bucket_size_ >> 6;
   if (one_shot && input_size <= partial_prepare_threshold) {
     size_t i;
     for (i = 0; i < input_size; ++i) {
@@ -234,7 +234,10 @@ static BROTLI_INLINE void FN(UpdateTags)(HashLongestMatch* BROTLI_RESTRICT self,
       }
     }
   } else if (!use_tags && self->use_tags_) {
-    self->no_tags_since_ = position;
+    /* StitchToPreviousBlock may still store the last 3 positions before the
+       next block. If the current one is (almost) empty, because the last copy
+       was extended over it, these are before |position|. */
+    self->no_tags_since_ = position - BROTLI_MIN(size_t, position, 3);
   }
   self->use_tags_ = use_tags;
 }
@@ -280,8 +283,8 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
   distances = LastDistanceMask(data, ring_buffer_mask, distance_cache, cur_ix,
       (size_t)self->num_last_distances_to_check_);
   for (; distances != 0; distances &= distances - 1) {
-    const size_t i = LowestBit(distances);
-    const size_t backward = (size_t)distance_cache[i];
+    const size_t distance_ix = LowestBit(distances);
+    const size_t backward = (size_t)distance_cache[distance_ix];
     size_t prev_ix = (size_t)(cur_ix - backward);
     if (prev_ix >= cur_ix) {
       continue;
@@ -302,13 +305,15 @@ static BROTLI_INLINE void FN(FindLongestMatch)(
       const size_t len = FindMatchLengthWithLimit(&data[prev_ix],
                                                   &data[cur_ix_masked],
                                                   max_length);
-      if (len >= 3 || (len == 2 && i < 2)) {
+      if (len >= 3 || (len == 2 && distance_ix < 2)) {
         /* Comparing for >= 2 does not change the semantics, but just saves for
            a few unnecessary binary logarithms in backward reference score,
            since we are not interested in such short matches. */
         score_t score = BackwardReferenceScoreUsingLastDistance(len);
         if (best_score < score) {
-          if (i != 0) score -= BackwardReferencePenaltyUsingLastDistance(i);
+          if (distance_ix != 0) {
+            score -= BackwardReferencePenaltyUsingLastDistance(distance_ix);
+          }
           if (best_score < score) {
             best_score = score;
             best_len = len;

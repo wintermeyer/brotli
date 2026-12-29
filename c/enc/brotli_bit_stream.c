@@ -890,7 +890,8 @@ static BROTLI_NOINLINE BlockCursor StoreNextBlockSwitch(BlockEncoder* self,
 }
 
 /* Has to be called before each symbol. REQUIRES: |w| is flushed. */
-static BROTLI_INLINE void PutBlockSwitch(BlockEncoder* self, BlockCursor* cursor,
+static BROTLI_INLINE void PutBlockSwitch(
+    BlockEncoder* self, BlockCursor* cursor,
     size_t entropy_ix_unit, BrotliBitWriter* w, uint8_t* storage) {
   if (BROTLI_PREDICT_FALSE(cursor->block_len == 0)) {
     size_t storage_ix = BrotliBitWriterFinish(w, storage);
@@ -1225,19 +1226,20 @@ static void BuildHistograms(const uint8_t* input,
   }
 }
 
-static BROTLI_INLINE void StoreDataWithHuffmanCodesInternal(const uint8_t* input,
-                                      size_t start_pos,
-                                      size_t mask,
-                                      const Command* commands,
-                                      size_t n_commands,
-                                      const uint8_t* lit_depth,
-                                      const uint16_t* lit_bits,
-                                      const uint8_t* cmd_depth,
-                                      const uint16_t* cmd_bits,
-                                      const uint8_t* dist_depth,
-                                      const uint16_t* dist_bits,
-                                      size_t* storage_ix,
-                                      uint8_t* storage) {
+static BROTLI_INLINE void StoreDataWithHuffmanCodesInternal(
+    const uint8_t* input,
+    size_t start_pos,
+    size_t mask,
+    const Command* commands,
+    size_t n_commands,
+    const uint8_t* lit_depth,
+    const uint16_t* lit_bits,
+    const uint8_t* cmd_depth,
+    const uint16_t* cmd_bits,
+    const uint8_t* dist_depth,
+    const uint16_t* dist_bits,
+    size_t* storage_ix,
+    uint8_t* storage) {
   size_t pos = start_pos;
   size_t i;
   BrotliBitWriter w = BrotliBitWriterInit(*storage_ix, storage);
@@ -1283,19 +1285,20 @@ static BROTLI_INLINE void StoreDataWithHuffmanCodesInternal(const uint8_t* input
   *storage_ix = BrotliBitWriterFinish(&w, storage);
 }
 
-static BROTLI_NOINLINE void StoreDataWithHuffmanCodesDefault(const uint8_t* input,
-                                      size_t start_pos,
-                                      size_t mask,
-                                      const Command* commands,
-                                      size_t n_commands,
-                                      const uint8_t* lit_depth,
-                                      const uint16_t* lit_bits,
-                                      const uint8_t* cmd_depth,
-                                      const uint16_t* cmd_bits,
-                                      const uint8_t* dist_depth,
-                                      const uint16_t* dist_bits,
-                                      size_t* storage_ix,
-                                      uint8_t* storage) {
+static BROTLI_NOINLINE void StoreDataWithHuffmanCodesDefault(
+    const uint8_t* input,
+    size_t start_pos,
+    size_t mask,
+    const Command* commands,
+    size_t n_commands,
+    const uint8_t* lit_depth,
+    const uint16_t* lit_bits,
+    const uint8_t* cmd_depth,
+    const uint16_t* cmd_bits,
+    const uint8_t* dist_depth,
+    const uint16_t* dist_bits,
+    size_t* storage_ix,
+    uint8_t* storage) {
   StoreDataWithHuffmanCodesInternal(
       input, start_pos, mask, commands, n_commands, lit_depth,
       lit_bits, cmd_depth, cmd_bits, dist_depth, dist_bits,
@@ -1303,19 +1306,21 @@ static BROTLI_NOINLINE void StoreDataWithHuffmanCodesDefault(const uint8_t* inpu
 }
 
 #if BROTLI_BMI2_DISPATCH
-static BROTLI_NOINLINE BROTLI_TARGET_BMI2 void StoreDataWithHuffmanCodesBmi2(const uint8_t* input,
-                                      size_t start_pos,
-                                      size_t mask,
-                                      const Command* commands,
-                                      size_t n_commands,
-                                      const uint8_t* lit_depth,
-                                      const uint16_t* lit_bits,
-                                      const uint8_t* cmd_depth,
-                                      const uint16_t* cmd_bits,
-                                      const uint8_t* dist_depth,
-                                      const uint16_t* dist_bits,
-                                      size_t* storage_ix,
-                                      uint8_t* storage) {
+static BROTLI_NOINLINE BROTLI_TARGET_BMI2
+void StoreDataWithHuffmanCodesBmi2(
+    const uint8_t* input,
+    size_t start_pos,
+    size_t mask,
+    const Command* commands,
+    size_t n_commands,
+    const uint8_t* lit_depth,
+    const uint16_t* lit_bits,
+    const uint8_t* cmd_depth,
+    const uint16_t* cmd_bits,
+    const uint8_t* dist_depth,
+    const uint16_t* dist_bits,
+    size_t* storage_ix,
+    uint8_t* storage) {
   StoreDataWithHuffmanCodesInternal(
       input, start_pos, mask, commands, n_commands, lit_depth,
       lit_bits, cmd_depth, cmd_bits, dist_depth, dist_bits,
@@ -1374,6 +1379,8 @@ void BrotliStoreMetaBlockTrivial(MemoryManager* m,
   MetablockArena* arena = BROTLI_ALLOC(m, MetablockArena, 1);
   uint32_t num_distance_symbols = params->dist.alphabet_size_max;
   if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(arena)) return;
+  /* Not all the depths are set below, but all of them are looked at. */
+  memset(arena->lit_depth, 0, sizeof(arena->lit_depth));
 
   StoreCompressedMetaBlockHeader(is_last, length, storage_ix, storage);
 
@@ -1420,6 +1427,8 @@ void BrotliStoreMetaBlockFast(MemoryManager* m,
   uint32_t distance_alphabet_bits =
       Log2FloorNonZero(num_distance_symbols - 1) + 1;
   if (BROTLI_IS_OOM(m) || BROTLI_IS_NULL(arena)) return;
+  /* Not all the depths are set below, but all of them are looked at. */
+  memset(arena->lit_depth, 0, sizeof(arena->lit_depth));
 
   StoreCompressedMetaBlockHeader(is_last, length, storage_ix, storage);
 

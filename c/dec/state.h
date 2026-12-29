@@ -306,7 +306,10 @@ struct BrotliDecoderStateStruct {
   brotli_reg_t num_dist_htrees;
   uint8_t* dist_context_map;
   HuffmanCode* literal_htree;
+  /* Trees for all contexts of the current literal block type, see
+     ProcessCommandsFast. */
   HuffmanCode* context_htrees[64];
+  BROTLI_BOOL context_htrees_ready;
   /* True if fast command loop can resolve dictionary references. */
   BROTLI_BOOL use_builtin_dictionary;
   /* Tables of fast command loop, see command_loop_inc.h. */

@@ -334,7 +334,8 @@ static BROTLI_INLINE BROTLI_BOOL FilterShortCodes(
   const size_t max_d01 = BROTLI_MAX(size_t, d0 - 4, d1 - 4);
   const size_t max_d23 = BROTLI_MAX(size_t, d2 - 1, d3 - 1);
   const size_t max_p =
-      BROTLI_MAX(size_t, BROTLI_MAX(size_t, p0, p1), BROTLI_MAX(size_t, p2, p3));
+      BROTLI_MAX(size_t, BROTLI_MAX(size_t, p0, p1),
+                 BROTLI_MAX(size_t, p2, p3));
   const size_t min_p01 = BROTLI_MIN(size_t, p0, p1);
   if (max_d01 + 7 > max_distance || max_d01 + 7 < 7 || max_d23 >= max_distance ||
       min_p01 < 3 || max_p + 3 + best_len > ringbuffer_mask) {

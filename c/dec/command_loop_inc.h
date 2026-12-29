@@ -86,10 +86,10 @@ static const uint64_t kFastMask[64] = {
 }
 
 /* Derived tables. The chain "bits -> symbol -> number of extra bits -> next
-   symbol" limits the speed, so the tables of the fast loop tell the total number
-   of bits to consume with a single load. Their index is wider, too, where that
-   pays off: the second level of the original tables costs a branch, that is
-   hard to predict.
+   symbol" limits the speed, so the tables of the fast loop tell the total
+   number of bits to consume with a single load. Their index is wider, too,
+   where that pays off: the second level of the original tables costs a branch,
+   that is hard to predict.
 
    Command, 64 bits:
       0..7   number of bits to consume, including extra bits
@@ -125,7 +125,8 @@ static uint64_t FastCommandEntry(uint32_t code_bits, uint32_t symbol) {
 
 /* Looks up code of up to |index_bits| bits; fails if code is longer. */
 static BROTLI_INLINE BROTLI_BOOL FastResolve(const HuffmanCode* tree,
-    uint32_t index, uint32_t index_bits, uint32_t* code_bits, uint32_t* symbol) {
+    uint32_t index, uint32_t index_bits, uint32_t* code_bits,
+    uint32_t* symbol) {
   HuffmanCode e = tree[index & HUFFMAN_TABLE_MASK];
   uint32_t length = e.bits;
   if (length > HUFFMAN_TABLE_BITS) {
@@ -221,7 +222,10 @@ static void BuildFastLiteralTable(
   }
 }
 
-/* Builds tables for the current metablock. */
+#define FAST_MIN_LENGTH_PER_TREE 256
+
+/* Builds tables for the current metablock. Leaves |fast_tables| empty if the
+   fast loop should not be used. */
 static BROTLI_BOOL PrepareFastCommandLoop(BrotliDecoderState* s) {
   const size_t num_literal = s->literal_hgroup.num_htrees;
   const size_t num_command = s->insert_copy_hgroup.num_htrees;
@@ -231,6 +235,11 @@ static BROTLI_BOOL PrepareFastCommandLoop(BrotliDecoderState* s) {
   size_t i;
   uint64_t* p;
   BROTLI_BOOL trivial = BROTLI_FALSE;
+  BROTLI_DECODER_FREE(s, s->fast_tables);
+  /* In short metablocks tables cost more than they save. */
+  if (length < FAST_MIN_LENGTH_PER_TREE * (num_command + num_distance)) {
+    return BROTLI_TRUE;
+  }
   for (i = 0; i < 8; ++i) {
     if (s->trivial_literal_contexts[i]) trivial = BROTLI_TRUE;
   }
@@ -244,7 +253,6 @@ static BROTLI_BOOL PrepareFastCommandLoop(BrotliDecoderState* s) {
   if (s->fast_literal_bits > 8) {
     size += num_literal << (s->fast_literal_bits - 1);
   }
-  BROTLI_DECODER_FREE(s, s->fast_tables);
   p = (uint64_t*)BROTLI_DECODER_ALLOC(s, size * sizeof(uint64_t));
   if (!p) return BROTLI_FALSE;
   s->fast_tables = p;
@@ -370,7 +378,7 @@ static BROTLI_INLINE BROTLI_BOOL HasOnlyBuiltInDictionary(
 
 /* Writes transformed built-in dictionary word. Returns its length, or 0 if
    request should be processed (or rejected) by the generic code. Writes at most
-   16 bytes past the end of the result, see FastCopyMatch.
+   15 bytes past the end of the result, see FastCopyMatch.
    |address| is zero-based, |len| is the length of the original word. */
 static BROTLI_NOINLINE size_t FastDictionaryWord(
     const BrotliDecoderState* s, uint8_t* dst, size_t address, size_t len) {
@@ -444,6 +452,7 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
   brotli_reg_t bit_pos = s->br.bit_pos_;
   const uint8_t* next_in = s->br.next_in;
   const uint8_t* const guard_in = s->br.guard_in;
+  const uint8_t* const start_in = next_in;
   /* Output. */
   uint8_t* const ringbuffer = s->ringbuffer;
   const size_t ringbuffer_size = (size_t)s->ringbuffer_size;
@@ -493,14 +502,9 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
   }
   s->use_builtin_dictionary = HasOnlyBuiltInDictionary(s);
   BROTLI_UNUSED(bmi2);
-  if (bit_pos > 63) {
-    /* Accumulator is full, return one byte. */
-    bit_pos -= 8;
-    --next_in;
-  }
 
   /* Two last bytes are used without a look at the ring-buffer bounds. */
-  if (BROTLI_PREDICT_FALSE(next_in >= guard_in) || s->pos < 2) {
+  if (BROTLI_PREDICT_FALSE(next_in >= guard_in) || s->pos < 2 || out >= end) {
     result = FAST_LOOP_COMMAND_BEGIN;
     goto save_state;
   }
@@ -546,16 +550,17 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
     }
 
     if (insert != 0) {
-      uint8_t* const out_end = out + insert;
+      const uint8_t* out_end;
       uint32_t literal;
       /* Literal takes at most 15 bits; test covers the whole run. */
       if (BROTLI_PREDICT_FALSE(insert > literals_left) ||
-          BROTLI_PREDICT_FALSE(out_end >= end) ||
+          BROTLI_PREDICT_FALSE(insert >= (size_t)(end - out)) ||
           BROTLI_PREDICT_FALSE(
               guard_in - next_in <= (ptrdiff_t)(2 * insert))) {
         result = FAST_LOOP_COMMAND_INNER;
         goto save_command;
       }
+      out_end = out + insert;
       if ((bit_pos & 0xFF) < 15) FAST_REFILL();
       if (trivial_literal_context) {
         /* Refill on every step looks wasteful, but it costs almost no latency
@@ -647,14 +652,14 @@ static BROTLI_INLINE FastLoopExit ProcessCommandsFastInternal(
       if (BROTLI_PREDICT_FALSE(distance > max_distance)) {
         const size_t len = FastDictionaryWord(s, out,
             distance - max_distance - 1, copy);
-        if (len != 0 && out + len < end) {
+        if (len != 0 && len < (size_t)(end - out)) {
           /* Dictionary references do not update last distances. */
           out += len;
           continue;
         }
       }
       if (BROTLI_PREDICT_FALSE(distance > max_distance) ||
-          BROTLI_PREDICT_FALSE(out + copy >= end) ||
+          BROTLI_PREDICT_FALSE(copy >= (size_t)(end - out)) ||
           BROTLI_PREDICT_FALSE(src_start + copy >= ringbuffer_size)) {
         insert = 0;
         s->distance_code = (int)distance;
@@ -697,6 +702,17 @@ save_common:
   s->br.val_ = val;
   s->br.bit_pos_ = bit_pos & 0xFF;
   s->br.next_in = next_in;
+  if (!BROTLI_UNALIGNED_READ_FAST) {
+    /* On such targets the generic code relies on |next_in| being aligned;
+       otherwise accumulator overflows. Return the unused bytes and align it.
+       Bytes that were there before might belong to another input buffer. */
+    const size_t unused_bytes = BROTLI_MIN(
+        size_t, s->br.bit_pos_ >> 3, (size_t)(next_in - start_in));
+    s->br.next_in -= unused_bytes;
+    s->br.bit_pos_ -= unused_bytes << 3;
+    BrotliBitReaderNormalize(&s->br);
+    BROTLI_UNUSED(BrotliWarmupBitReader(&s->br));
+  }
   s->pos = (int)(out - ringbuffer);
   s->block_length[0] = literals_left;
   s->block_length[1] = commands_left;
@@ -722,6 +738,17 @@ FastLoopExit ProcessCommandsFastBmi2(
 
 static BROTLI_INLINE FastLoopExit ProcessCommandsFast(
     BrotliDecoderState* s, int* insert_length) {
+  /* The accumulator is seldom full; the fast loop does not support that. */
+  if (!s->fast_tables || s->br.bit_pos_ > 63) return FAST_LOOP_COMMAND_BEGIN;
+  if (!s->trivial_literal_context && !s->context_htrees_ready) {
+    size_t i;
+    /* The generic code is faster when block type changes all the time. */
+    if (s->block_length[0] < 64) return FAST_LOOP_COMMAND_BEGIN;
+    for (i = 0; i < 64; ++i) {
+      s->context_htrees[i] = s->literal_hgroup.htrees[s->context_map_slice[i]];
+    }
+    s->context_htrees_ready = BROTLI_TRUE;
+  }
 #if BROTLI_BMI2_DISPATCH
   if (BROTLI_HAS_BMI2()) {
     return ProcessCommandsFastBmi2(s, insert_length);

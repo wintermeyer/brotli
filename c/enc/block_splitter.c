@@ -96,12 +96,17 @@ static BROTLI_INLINE uint8_t UpdateCostsC(size_t num_histograms,
     uint8_t* BROTLI_RESTRICT signal) {
   const double previous_min = *min_cost;
   double next_min = 1e99;
-  size_t best = num_histograms;
+  double lowest = 1e99;
+  size_t best = 0;
   size_t k;
   memset(signal, 0, (num_histograms + 7) >> 3);
   for (k = 0; k < num_histograms; ++k) {
     double c = cost[k] - previous_min;
-    if (c == 0.0 && best == num_histograms) best = k;
+    /* Do not look for zeros here: with excess precision there may be none. */
+    if (cost[k] < lowest) {
+      lowest = cost[k];
+      best = k;
+    }
     if (c >= block_switch_cost) {
       c = block_switch_cost;
       signal[k >> 3] |= (uint8_t)(1u << (k & 7));
@@ -115,9 +120,20 @@ static BROTLI_INLINE uint8_t UpdateCostsC(size_t num_histograms,
   return (uint8_t)best;
 }
 
+/* x87 keeps some values with more bits than others, so that the difference of
+   equal ones is not zero. */
+#if defined(__FLT_EVAL_METHOD__)
+#if __FLT_EVAL_METHOD__ == 2 || __FLT_EVAL_METHOD__ < 0
+#define BROTLI_EXCESS_PRECISION 1
+#endif
+#endif
+#if !defined(BROTLI_EXCESS_PRECISION)
+#define BROTLI_EXCESS_PRECISION 0
+#endif
+
 /* Same as above, but has no unpredictable branches, and the minimum is not one
    long chain of dependent operations. */
-#if defined(BROTLI_TZCNT64)
+#if defined(BROTLI_TZCNT64) && !BROTLI_EXCESS_PRECISION
 #if defined(BROTLI_TARGET_RISCV64) && \
     BROTLI_GNUC_HAS_BUILTIN(__builtin_fmin, 3, 4, 0)
 /* There is an instruction for that, but no conditional move. */
@@ -261,7 +277,7 @@ static BROTLI_INLINE uint8_t UpdateCosts(size_t num_histograms,
   _mm_store_sd(min_cost, _mm_min_sd(m[0], _mm_unpackhi_pd(m[0], m[0])));
   return (uint8_t)(best + (size_t)BROTLI_TZCNT64(zeros));
 }
-#elif defined(BROTLI_TZCNT64)
+#elif defined(BROTLI_TZCNT64) && !BROTLI_EXCESS_PRECISION
 #define UpdateCosts UpdateCostsUnrolled
 #else
 #define UpdateCosts UpdateCostsC

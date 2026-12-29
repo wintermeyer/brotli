@@ -1,6 +1,6 @@
 #!/bin/bash
-# Checks that the working tree behaves exactly as the baseline does. Takes about
-# a minute. Digests of all builds must be the same.
+# Checks that the working tree behaves exactly as the baseline does. Takes a few
+# minutes, most of them for the sanitizer builds. Digests of all builds must be the same.
 . "$(dirname "$0")/common.sh"
 fetch_base
 build base "$OUT/src-base" -O2
@@ -9,12 +9,16 @@ build new "$ROOT" -O2
 build plain "$ROOT" -O2 -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_NO_RBIT
 build slow "$ROOT" -O2 -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_SLOW_UNALIGNED
 build 32bit "$ROOT" -O2 -DBROTLI_BUILD_32_BIT
+# What POWER and MIPS get: the bit reader keeps its input aligned.
+build aligned "$ROOT" -O2 -DBROTLI_BUILD_NO_UNALIGNED_READ_FAST
+build neutral "$ROOT" -O2 -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_ENDIAN_NEUTRAL
 SAN="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
 # shellcheck disable=SC2086
 {
   build san "$ROOT" $SAN
   build sanplain "$ROOT" $SAN -DBROTLI_BUILD_NO_SIMD
   build sanslow "$ROOT" $SAN -DBROTLI_BUILD_NO_SIMD -DBROTLI_BUILD_SLOW_UNALIGNED
+  build sanaligned "$ROOT" $SAN -DBROTLI_BUILD_NO_UNALIGNED_READ_FAST
 }
 make_corpus
 cd "$OUT/corpus"
@@ -62,14 +66,18 @@ check() {
     failed=1
   fi
 }
-ALL="base new plain slow 32bit san sanplain sanslow"
+FAST="base new plain slow aligned neutral"
+ALL="$FAST 32bit san sanplain sanslow sanaligned"
 check small "$ALL" small 1
+check runs "$FAST 32bit" runs 1
+check runs-short "$ALL" runs 6
 # shellcheck disable=SC2086
 {
-  check files "base new plain slow" files 1 $FILES
+  check files "$FAST" files 1 $FILES
   check files-short "$ALL" files 6 $FILES
   check dict "$ALL" dict 1 $FILES
-  check fuzz1 "base new plain slow" fuzz 1 1 $FILES
+  check fuzz1 "$FAST" fuzz 1 1 $FILES
   check fuzz2 "$ALL" fuzz 4 2 $FILES
+  check tags "$FAST san" tags 2 lcet10.txt csource exe
 }
 exit $failed

@@ -116,7 +116,7 @@ static BROTLI_INLINE uint32_t LastDistanceMask(
     const uint8_t* BROTLI_RESTRICT data, const size_t ring_buffer_mask,
     const int* BROTLI_RESTRICT distance_cache, const size_t cur_ix,
     const size_t num_distances) {
-  const uint32_t current = BrotliUnalignedRead32(
+  const uint32_t current = BROTLI_UNALIGNED_LOAD32LE(
       &data[cur_ix & ring_buffer_mask]);
   uint32_t result = 0;
   size_t i;
@@ -126,12 +126,8 @@ static BROTLI_INLINE uint32_t LastDistanceMask(
        touch data at invalid distances. */
     const size_t safe_ix = (prev_ix < cur_ix) ? prev_ix : cur_ix;
     const uint32_t diff = current ^
-        BrotliUnalignedRead32(&data[safe_ix & ring_buffer_mask]);
-#if BROTLI_LITTLE_ENDIAN
+        BROTLI_UNALIGNED_LOAD32LE(&data[safe_ix & ring_buffer_mask]);
     const uint32_t mismatch = diff << (i < 2 ? 16 : 8);
-#else
-    const uint32_t mismatch = diff >> (i < 2 ? 16 : 8);
-#endif
     result |= (uint32_t)(mismatch == 0) << i;
   }
   return result;

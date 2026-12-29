@@ -1247,10 +1247,7 @@ static BROTLI_INLINE void PrepareLiteralDecoding(BrotliDecoderState* s) {
   s->trivial_literal_context = (trivial >> (block_type & 31)) & 1;
   s->literal_htree = s->literal_hgroup.htrees[s->context_map_slice[0]];
   context_mode = s->context_modes[block_type] & 3;
-  if (!s->trivial_literal_context) {
-    size_t i;
-    for (i = 0; i < 64; ++i) s->context_htrees[i] = s->literal_hgroup.htrees[s->context_map_slice[i]];
-  }
+  s->context_htrees_ready = BROTLI_FALSE;
   s->context_lookup = BROTLI_CONTEXT_LUT(context_mode);
 }
 
@@ -2011,7 +2008,8 @@ static BROTLI_INLINE BROTLI_BOOL CheckInputAmount(
 #endif
 
 #if BROTLI_FAST_COMMAND_LOOP
-#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64)
+#if defined(BROTLI_TARGET_NEON) && defined(BROTLI_TARGET_ARMV8_64) && \
+    !BROTLI_UNALIGNED_SLOW
 /* Row D replicates the first D bytes all over the vector. */
 static const uint8_t kOverlapShuffle[16][16] = {
   { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },

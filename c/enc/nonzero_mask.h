@@ -47,14 +47,13 @@ static BROTLI_INLINE uint64_t NonZeroMaskC(const uint32_t* data, size_t size) {
 #if BROTLI_NONZERO_MASK_NEON
 static BROTLI_INLINE uint8x16_t NonZeroMask16Neon(
     const uint32_t* data, uint8x16_t bit) {
-  const uint32x4x4_t x = vld1q_u32_x4(data);
   const uint8x16_t is_zero = vuzp1q_u8(
       vreinterpretq_u8_u16(vuzp1q_u16(
-          vreinterpretq_u16_u32(vceqzq_u32(x.val[0])),
-          vreinterpretq_u16_u32(vceqzq_u32(x.val[1])))),
+          vreinterpretq_u16_u32(vceqzq_u32(vld1q_u32(data))),
+          vreinterpretq_u16_u32(vceqzq_u32(vld1q_u32(data + 4))))),
       vreinterpretq_u8_u16(vuzp1q_u16(
-          vreinterpretq_u16_u32(vceqzq_u32(x.val[2])),
-          vreinterpretq_u16_u32(vceqzq_u32(x.val[3])))));
+          vreinterpretq_u16_u32(vceqzq_u32(vld1q_u32(data + 8))),
+          vreinterpretq_u16_u32(vceqzq_u32(vld1q_u32(data + 12))))));
   return vbicq_u8(bit, is_zero);
 }
 

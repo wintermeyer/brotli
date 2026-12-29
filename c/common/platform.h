@@ -202,11 +202,13 @@ OR:
 #endif
 
 /* Variable shifts are slow on x86-64 without BMI2. Hot loops full of them have
-   a second instance, chosen at run time: the loop itself is BROTLI_INLINE, it is
-   called from a function that is BROTLI_TARGET_BMI2 and from a plain one. */
+   a second instance, chosen at run time: the loop itself is BROTLI_INLINE, it
+   is called from a function that is BROTLI_TARGET_BMI2 and from a plain one.
+   Older GCC versions do not know "bmi2" in __builtin_cpu_supports. */
 #if defined(BROTLI_TARGET_X64) && !defined(__BMI2__) && \
     !defined(BROTLI_BUILD_NO_SIMD) && !defined(_MSC_VER) && \
-    BROTLI_GNUC_HAS_ATTRIBUTE(target, 4, 9, 0)
+    BROTLI_GNUC_HAS_ATTRIBUTE(target, 6, 0, 0) && \
+    BROTLI_GNUC_HAS_BUILTIN(__builtin_cpu_supports, 6, 0, 0)
 #define BROTLI_BMI2_DISPATCH 1
 #define BROTLI_TARGET_BMI2 __attribute__((target("bmi2")))
 #define BROTLI_HAS_BMI2() __builtin_cpu_supports("bmi2")
@@ -309,8 +311,8 @@ OR:
 #endif
 
 /* On these targets compilers assemble unaligned words byte by byte, so hot
-   loops have to load less often there. Newer RISC-V cores do not need that; compilers
-   announce it, given the right -mtune. */
+   loops have to load less often there. Newer RISC-V cores do not need that;
+   compilers announce it, given the right -mtune. */
 #if defined(BROTLI_BUILD_SLOW_UNALIGNED) || defined(BROTLI_TARGET_MIPS64) || \
     (defined(BROTLI_TARGET_RISCV64) && !defined(__riscv_misaligned_fast))
 #define BROTLI_UNALIGNED_SLOW 1
