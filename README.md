@@ -4,6 +4,38 @@ Brotli shrinks files, so that web pages load faster and data takes less space.
 This is [the original from Google](https://github.com/google/brotli), made
 faster. **The files it creates are exactly the same, you just wait less.**
 
+> **This repository is a stopgap.** The speed-ups are proposed to Google in
+> [pull request #1686](https://github.com/google/brotli/pull/1686), which is
+> waiting for review. Use this version if you don't want to wait. Once Google
+> has merged the change, go back to
+> [google/brotli](https://github.com/google/brotli), the home of Brotli.
+
+### Try it
+
+It replaces the original as it is: same commands, same C interface, same file
+format. Build the command line tool and the static C
+libraries with CMake:
+
+    $ git clone https://github.com/wintermeyer/brotli.git
+    $ cd brotli && mkdir out && cd out
+    $ cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=./installed ..
+    $ cmake --build . --config Release --target install
+    $ ./installed/bin/brotli --version
+
+Or install the Python module:
+
+    $ pip install --upgrade git+https://github.com/wintermeyer/brotli
+
+Know this before you use it:
+
+- Google has not reviewed the changes yet.
+- It needs more memory: in our measurements up to 2 MB more to unpack, and up to
+  8 MB more to pack at levels 7 to 9.
+- Windows with MSVC is untested. POWER, MIPS, RISC-V and s390x were checked in
+  an emulator only.
+- Package managers such as `apt` and Homebrew install the original, not this
+  version.
+
 ### Every level on every machine
 
 How much more data per second than the original. `+10 %` means a tenth more in
@@ -74,7 +106,8 @@ team at Google: [#1639](https://github.com/google/brotli/pull/1639) and
 Comments in the code mark the places. The parts that change the output were left
 out.
 
-Everything below is the README of the original.
+Everything below is the README of the original. Its install commands fetch the
+original, too.
 
 ---
 
