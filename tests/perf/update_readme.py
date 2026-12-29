@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rewrites the headline, the bars and the benchmark tables in README.md.
+"""Rewrites the headline and the benchmark tables in README.md.
 
 Uses the results of the last full runs of compare.sh and remote.sh, one
 folder under bin/ for each machine in PLATFORMS.
@@ -17,8 +17,6 @@ BEGIN = "<!-- benchmark:begin (tests/perf/update_readme.py) -->\n"
 END = "<!-- benchmark:end -->\n"
 HEADLINE_BEGIN = "<!-- headline:begin (tests/perf/update_readme.py) -->\n"
 HEADLINE_END = "<!-- headline:end -->\n"
-SUMMARY_BEGIN = "<!-- summary:begin (tests/perf/update_readme.py) -->\n"
-SUMMARY_END = "<!-- summary:end -->\n"
 # (folder under bin/, the exact CPU of the machine the numbers come from)
 PLATFORMS = [
     ("apple-m4", "Apple M4"),
@@ -27,15 +25,6 @@ PLATFORMS = [
     ("amd-epyc-9254", "AMD EPYC 9254"),
 ]
 MODES = [("c", "Packing"), ("d", "Unpacking")]
-# The jobs shown as bars.
-SUMMARY = [
-    ("c", 11, "Pack at level 11: as small as possible (default of the command line tool)"),
-    ("c", 5, "Pack at level 5: fairly small and fairly quick"),
-    ("c", 1, "Pack at level 1: be quick, size matters less"),
-    ("d", 5, "Unpack files made with level 5"),
-    ("d", 11, "Unpack files made with level 11"),
-]
-BAR = 25
 
 
 def load(folder):
@@ -90,22 +79,6 @@ def headline(results):
   return "**%s. Same files, byte for byte.**\n" % ", ".join(parts)
 
 
-def summary(results):
-  """Bars: how long a job takes that takes the original 100 seconds."""
-  names = ["original"] + ["new, " + name for _, name in PLATFORMS]
-  width = max(len(name) for name in names)
-  blocks = []
-  for mode, level, title in SUMMARY:
-    seconds = [100] + [100 / (1 + percent(*rows[mode, level]) / 100)
-                       for rows in results]
-    lines = [title]
-    for name, value in zip(names, seconds):
-      bar = "█" * round(value * BAR / 100)
-      lines.append("  %-*s %-*s %3d s" % (width, name, BAR, bar, round(value)))
-    blocks.append("\n".join(lines))
-  return "```text\n" + "\n\n".join(blocks) + "\n```\n"
-
-
 def replace(text, begin, end, body):
   if text.count(begin) != 1 or text.count(end) != 1:
     sys.exit(f"README.md: expected one {begin.strip()} block")
@@ -118,7 +91,6 @@ def main():
   text = README.read_text()
   tables = [gains(mode, title, results) for mode, title in MODES]
   text = replace(text, HEADLINE_BEGIN, HEADLINE_END, headline(results))
-  text = replace(text, SUMMARY_BEGIN, SUMMARY_END, summary(results))
   README.write_text(replace(text, BEGIN, END, "\n".join(tables)))
 
 

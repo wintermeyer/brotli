@@ -14,80 +14,6 @@ faster at every level, on every machine we measured.
 > has merged the change, go back to
 > [google/brotli](https://github.com/google/brotli), the home of Brotli.
 
-### How much faster?
-
-If a job takes the original 100 seconds, how long does it take now? Shorter bars
-are better.
-
-<!-- summary:begin (tests/perf/update_readme.py) -->
-```text
-Pack at level 11: as small as possible (default of the command line tool)
-  original                   █████████████████████████ 100 s
-  new, Apple M4              █████████████              51 s
-  new, Intel Xeon E3-1270 v6 ███████████████            58 s
-  new, Intel Xeon Gold 6346  ██████████████             58 s
-  new, AMD EPYC 9254         ██████████████             57 s
-
-Pack at level 5: fairly small and fairly quick
-  original                   █████████████████████████ 100 s
-  new, Apple M4              █████████████████████      85 s
-  new, Intel Xeon E3-1270 v6 █████████████████████      84 s
-  new, Intel Xeon Gold 6346  █████████████████████      86 s
-  new, AMD EPYC 9254         █████████████████████      85 s
-
-Pack at level 1: be quick, size matters less
-  original                   █████████████████████████ 100 s
-  new, Apple M4              ███████████████████        74 s
-  new, Intel Xeon E3-1270 v6 ███████████████████████    90 s
-  new, Intel Xeon Gold 6346  ██████████████████████     87 s
-  new, AMD EPYC 9254         ████████████████████       82 s
-
-Unpack files made with level 5
-  original                   █████████████████████████ 100 s
-  new, Apple M4              ██████████████             57 s
-  new, Intel Xeon E3-1270 v6 █████████████████          68 s
-  new, Intel Xeon Gold 6346  █████████████████          67 s
-  new, AMD EPYC 9254         █████████████████          69 s
-
-Unpack files made with level 11
-  original                   █████████████████████████ 100 s
-  new, Apple M4              ███████████████████        76 s
-  new, Intel Xeon E3-1270 v6 ████████████████████       79 s
-  new, Intel Xeon Gold 6346  ████████████████████       78 s
-  new, AMD EPYC 9254         ████████████████████       82 s
-```
-<!-- summary:end -->
-
-[Every level on every machine](#every-level-on-every-machine) is further down,
-with the details of the measurement.
-
-### Try it
-
-It replaces the original as it is: same commands, same C interface, same file
-format. Build the command line tool and the static C libraries with CMake:
-
-    $ git clone https://github.com/wintermeyer/brotli.git
-    $ cd brotli && mkdir out && cd out
-    $ cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=./installed ..
-    $ cmake --build . --config Release --target install
-    $ ./installed/bin/brotli --version
-
-Or install the Python module:
-
-    $ pip install --upgrade git+https://github.com/wintermeyer/brotli
-
-Know this before you use it:
-
-- Google has not reviewed the changes yet.
-- It needs more memory: in our measurements up to 2 MB more to unpack, and up to
-  8 MB more to pack at levels 7 to 9.
-- Very small inputs gain nothing: up to 400 bytes unpacked up to 2 % slower on the
-  Xeon E3-1270 v6.
-- Windows with MSVC is untested. POWER, MIPS, RISC-V and s390x were checked in
-  an emulator only.
-- Package managers such as `apt` and Homebrew install the original, not this
-  version.
-
 ### Every level on every machine
 
 How much more data per second than the original. `+10 %` means a tenth more in
@@ -132,6 +58,35 @@ first, then unpacking of what that level packed.
 | **least** | **+27 %** | **+25 %** | **+28 %** | **+19 %** |
 | **most** | **+100 %** | **+62 %** | **+67 %** | **+61 %** |
 <!-- benchmark:end -->
+
+### Try it
+
+It replaces the original as it is: same commands, same C interface, same file
+format. Build the command line tool and the static C libraries with CMake:
+
+    $ git clone https://github.com/wintermeyer/brotli.git
+    $ cd brotli && mkdir out && cd out
+    $ cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_PREFIX=./installed ..
+    $ cmake --build . --config Release --target install
+    $ ./installed/bin/brotli --version
+
+Or install the Python module:
+
+    $ pip install --upgrade git+https://github.com/wintermeyer/brotli
+
+Know this before you use it:
+
+- Google has not reviewed the changes yet.
+- It needs more memory: in our measurements up to 2 MB more to unpack, and up to
+  8 MB more to pack at levels 7 to 9.
+- Very small inputs gain nothing: up to 400 bytes unpacked up to 2 % slower on the
+  Xeon E3-1270 v6.
+- Windows with MSVC is untested. POWER, MIPS, RISC-V and s390x were checked in
+  an emulator only.
+- Package managers such as `apt` and Homebrew install the original, not this
+  version.
+
+### How this was measured
 
 The benchmark packs and unpacks the 12 files of the
 [Silesia corpus](https://sun.aei.polsl.pl/~sdeor/index.php?page=silesia), a
